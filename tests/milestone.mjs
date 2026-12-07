@@ -8,11 +8,12 @@ import { chromium } from "playwright";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { fixture } from "./fixture.mjs";
+import { buildTestBundles } from "../scripts/build.mjs";
 
-const root = process.cwd();
+const outdir = await buildTestBundles();
 const profile = await mkdtemp(path.join(tmpdir(), "show-me-once-"));
 const site = fixture();
-const extension = path.resolve("dist/extension");
+const extension = path.join(outdir, "extension");
 let browser, client;
 try {
   await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
@@ -55,11 +56,12 @@ try {
   );
   const entry = {
     command: process.execPath,
-    args: [path.join(root, "dist/mcp-server.cjs")],
+    args: [path.join(outdir, "mcp-server.cjs")],
   };
   if (!process.argv.includes("--claude")) {
     client = new Client({ name: "acceptance-test", version: "1" });
     await client.connect(new StdioClientTransport(entry));
+    await panel.evaluate(() => chrome.runtime.sendMessage({ type: "connect" }));
     assert.deepEqual(
       (await client.listTools()).tools.map((t) => t.name),
       [id],

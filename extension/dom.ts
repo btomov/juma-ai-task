@@ -1,6 +1,6 @@
 // How the content script names elements and finds them again.
 import type { KnownInput, State, Target } from "../shared";
-import { digest, sensitiveValue, template } from "./evidence";
+import { digest, sensitiveField, sensitiveValue, template } from "./evidence";
 
 const fieldSelectors = [
   "textarea",
@@ -48,12 +48,6 @@ const containers =
   ",form,nav,dialog,section,main,[role=dialog],[role=region],[role=form]";
 const itemMarkers =
   "h1,h2,h3,h4,h5,h6,[role=heading],a[href],strong,b,img[alt]";
-const secretField = new RegExp(
-  "(?:^|[^a-z])(?:password|passcode|passwd|secret|token|otp|api[\\s_-]?key" +
-    "|cvv|cvc|one-time-code|credit[\\s_-]?card)(?:$|[^a-z])" +
-    "|(?:^|\\s)cc-(?:number|csc|exp|name)",
-  "i",
-);
 const generatedId =
   /(?:^:|\d{4,}|[0-9a-f]{8}-|^react-|^radix-|^headlessui-|^mui-)/i;
 
@@ -83,9 +77,7 @@ export function sensitive(el: Element) {
     name(el),
   ];
   // Split camelCase so userPassword matches but Footprint does not match otp.
-  return secretField.test(
-    attributes.join(" ").replace(/([a-z])([A-Z])/g, "$1 $2"),
-  );
+  return sensitiveField(attributes.join(" "));
 }
 export function valueOf(el: Element) {
   if (sensitive(el)) throw Error("Sensitive control.");

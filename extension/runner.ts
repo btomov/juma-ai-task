@@ -402,6 +402,7 @@ export async function replay(
   onTab: (id: number) => void,
   values: Values = {},
   stepDelayMs = 0,
+  onProgress?: (verified: number, total: number) => void,
 ): Promise<Result> {
   const steps = task.steps;
   const outcomes = steps.map(
@@ -436,6 +437,7 @@ export async function replay(
     (reason) => (interruption ||= reason),
   );
   try {
+    signal.throwIfAborted();
     tab = (await chrome.tabs.create({ url: "about:blank", active: true })).id!;
     onTab(tab);
     const target = { tabId: tab };
@@ -481,7 +483,11 @@ export async function replay(
             ". The path was not compared: the recording never showed how this site writes spaces";
       }
       result.verifiedSteps++;
+      onProgress?.(result.verifiedSteps, steps.length);
     }
+    const endTab = await chrome.tabs.get(tab).catch(() => undefined);
+    if (endTab?.url && /^https?:/.test(endTab.url))
+      result.finalOrigin = new URL(endTab.url).origin;
     result.outcome = "passed";
     const plural = steps.length === 1 ? "" : "s";
     result.reason = `All ${steps.length} step${plural} verified. ${outcomes.at(-1)!.detail}`;

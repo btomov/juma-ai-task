@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -7,7 +8,8 @@ import {
   CallToolRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import manifest from "../extension/manifest.json";
-import { bridgePort } from "../shared";
+import { bridgePorts, type Values } from "../shared";
+import { inputValues, type AgentTool } from "../agent-tools";
 
 const extensionId = createHash("sha256")
   .update(Buffer.from(manifest.key, "base64"))
@@ -18,10 +20,13 @@ const server = new Server(
   { name: "show-me-once", version: manifest.version },
   { capabilities: { tools: { listChanged: true } } },
 );
+const http = createServer((_req, res) => {
+  res.writeHead(404);
+  res.end();
+});
 const bridge = new WebSocketServer({
-  host: "127.0.0.1",
-  port: bridgePort,
-  maxPayload: 128_000,
+  server: http,
+  maxPayload: 1_048_576,
   verifyClient: ({
     origin,
     req,
@@ -30,19 +35,39 @@ const bridge = new WebSocketServer({
     req: import("node:http").IncomingMessage;
   }) =>
     origin === "chrome-extension://" + extensionId &&
-    req.headers.host === "127.0.0.1:" + bridgePort,
+    req.headers.host === "127.0.0.1:" + req.socket.localPort,
 });
-let peer: WebSocket | undefined;
-let records: { id: string; name: string }[] = [];
-let ready = false;
-type Reply = { error?: string; result?: { outcome: string; reason: string } };
-const pending = new Map<string, (response: Reply) => void>();
-bridge.on("error", () => {
+let slot = 0;
+bridge.on("error", (e: NodeJS.ErrnoException) => {
+  if (e.code === "EADDRINUSE" && ++slot < bridgePorts.length) {
+    http.listen(bridgePorts[slot], "127.0.0.1");
+    return;
+  }
   console.error(
-    "Could not start the local extension bridge. Check for an existing server.",
+    "Could not start the local extension bridge: " + (e.code ?? "socket error"),
   );
   process.exit(1);
 });
+
+type Outcome = {
+  runId: string;
+  recordingId: string;
+  outcome: "passed" | "stopped";
+  verifiedSteps: number;
+  totalSteps: number;
+  reason: string;
+  finalOrigin?: string;
+};
+type Reply = { error?: string; result?: Outcome };
+type Pending = {
+  finish: (reply: Reply) => void;
+  progress: (verified: number, total?: number) => void;
+};
+const pending = new Map<string, Pending>();
+let peer: WebSocket | undefined;
+let records: AgentTool[] = [];
+let ready = false;
+let closing = false;
 bridge.on("connection", (ws) => {
   if (peer) {
     ws.close();
@@ -56,78 +81,141 @@ bridge.on("connection", (ws) => {
     } catch {
       return;
     }
+    if (!msg || typeof msg !== "object") return;
     if (msg.type === "library") {
-      records = msg.recordings;
+      records = Array.isArray(msg.recordings) ? msg.recordings : [];
       ready = true;
       void server.sendToolListChanged().catch(() => {});
     }
-    if (msg.type === "result") pending.get(msg.key)?.(msg);
+    if (msg.type === "result") pending.get(msg.key)?.finish(msg);
+    if (msg.type === "progress")
+      pending.get(msg.key)?.progress(msg.verified, msg.total);
   });
+  ws.on("error", () => ws.terminate());
   ws.on("close", () => {
     peer = undefined;
     ready = false;
     records = [];
-    for (const done of pending.values())
-      done({ error: "Extension disconnected." });
-    void server.sendToolListChanged().catch(() => {});
+    for (const request of pending.values())
+      request.finish({ error: "Extension disconnected." });
+    if (!closing) void server.sendToolListChanged().catch(() => {});
   });
 });
-const heartbeat = setInterval(() => peer?.send('{"type":"ping"}'), 20000);
-server.setRequestHandler(ListToolsRequestSchema, async () => {
-  for (let i = 0; i < 60 && !ready; i++)
+http.listen(bridgePorts[slot], "127.0.0.1");
+const heartbeat = setInterval(() => {
+  if (peer?.readyState === WebSocket.OPEN) peer.send('{"type":"ping"}');
+}, 20000);
+
+server.setRequestHandler(ListToolsRequestSchema, async (_req, extra) => {
+  // Late connections refresh clients through notifications/tools/list_changed.
+  const deadline = Date.now() + 2000;
+  while (!ready && !closing && !extra.signal.aborted && Date.now() < deadline)
     await new Promise((resolve) => setTimeout(resolve, 100));
   return {
-    tools: records.map((r) => ({
-      name: r.id,
-      description:
-        "Replay and verify the saved browser recording “" + r.name + "”.",
+    tools: records.map((tool) => ({
+      name: tool.id,
+      description: tool.description,
       inputSchema: {
         type: "object" as const,
-        properties: {},
+        properties: Object.fromEntries(
+          tool.parameters.map((p) => [
+            p.key,
+            {
+              type: "string",
+              description:
+                "Value for “" + p.label + "” at step " + (p.step + 1) + ".",
+            },
+          ]),
+        ),
+        required: tool.parameters.map((p) => p.key),
         additionalProperties: false,
       },
     })),
   };
 });
+
 server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   const error = (text: string) => ({
     isError: true,
     content: [{ type: "text" as const, text }],
   });
-  if (!peer || !records.some((r) => r.id === req.params.name))
-    return error("Recording unavailable.");
-  if (Object.keys(req.params.arguments ?? {}).length)
-    return error("This recording takes no arguments.");
-  if (pending.size) return error("Another run is active.");
-  const key = randomUUID();
+  const tool = records.find((r) => r.id === req.params.name);
   const socket = peer;
+  if (socket?.readyState !== WebSocket.OPEN || !tool)
+    return error("Recording unavailable.");
+  let values: Values;
+  try {
+    values = inputValues(tool, req.params.arguments ?? {});
+  } catch (e) {
+    return error(e instanceof Error ? e.message : "Invalid tool arguments.");
+  }
+  const key = randomUUID();
   const response = await new Promise<Reply>((resolve) => {
-    const finish = (reply: Reply) => {
+    function finish(reply: Reply) {
       clearTimeout(timer);
       extra.signal.removeEventListener("abort", cancel);
       pending.delete(key);
       resolve(reply);
-    };
-    const cancel = () => {
-      if (socket.readyState === WebSocket.OPEN)
+    }
+    function stop(message: string) {
+      if (socket?.readyState === WebSocket.OPEN)
         socket.send(JSON.stringify({ type: "cancel", key }));
-      finish({ error: "Run cancelled." });
-    };
-    // Longer than the runner's own deadlines, which end a stuck run with a reason first.
-    const timer = setTimeout(cancel, 300000);
+      finish({ error: message });
+    }
+    const cancel = () => stop("Run cancelled.");
+    // Includes queue time. An expired request must never launch a tab later.
+    const timer = setTimeout(
+      () => stop("Run exceeded the five-minute request deadline."),
+      300000,
+    );
+    if (extra.signal.aborted) {
+      cancel();
+      return;
+    }
     extra.signal.addEventListener("abort", cancel, { once: true });
-    pending.set(key, finish);
-    socket.send(JSON.stringify({ type: "run", key, id: req.params.name }));
+    const token = req.params._meta?.progressToken;
+    pending.set(key, {
+      finish,
+      progress: (verified, total) => {
+        if (token !== undefined)
+          void extra
+            .sendNotification({
+              method: "notifications/progress",
+              params: {
+                progressToken: token,
+                progress: verified,
+                total,
+                message:
+                  total === undefined
+                    ? "Waiting for the current browser run."
+                    : verified + " of " + total + " steps verified",
+              },
+            })
+            .catch(() => {});
+      },
+    });
+    socket.send(
+      JSON.stringify({ type: "run", key, id: tool.id, values }),
+      (err) => {
+        if (err && pending.has(key))
+          finish({ error: "Could not reach the extension." });
+      },
+    );
   });
-  if (!response.result) return error(response.error ?? "Missing result.");
+  if (!response.result) return error(response.error ?? "Missing run result.");
+  const result = response.result;
   return {
-    isError: response.result.outcome !== "passed",
-    content: [{ type: "text", text: JSON.stringify(response.result) }],
+    isError: result.outcome !== "passed",
+    structuredContent: { ...result },
+    content: [{ type: "text", text: JSON.stringify(result) }],
   };
 });
+
 process.stdin.on("end", () => {
+  closing = true;
   clearInterval(heartbeat);
   peer?.terminate();
   bridge.close();
+  http.close();
 });
 server.connect(new StdioServerTransport()).catch(() => process.exit(1));

@@ -30,6 +30,15 @@ export function knownInput(
     hidden,
   };
 }
+const secretField = new RegExp(
+  "(?:^|[^a-z])(?:password|passcode|passwd|secret|token|otp|api[\\s_-]?key" +
+    "|cvv|cvc|one-time-code|credit[\\s_-]?card)(?:$|[^a-z])" +
+    "|(?:^|\\s)cc-(?:number|csc|exp|name)",
+  "i",
+);
+export function sensitiveField(label: string) {
+  return secretField.test(label.replace(/([a-z])([A-Z])/g, "$1 $2"));
+}
 export function sensitiveValue(value: string) {
   return /(?:-----BEGIN .*PRIVATE KEY|\b(?:sk[-_]|gh[pousr]_|AKIA)[A-Za-z0-9_-]{10,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+|[a-zA-Z0-9_+/=-]{36,})/.test(
     value,

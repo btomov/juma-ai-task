@@ -1,19 +1,29 @@
 import assert from "node:assert/strict";
 import path from "node:path";
+import { buildTestBundles } from "../scripts/build.mjs";
 import { chromium } from "playwright";
+import { connectClient, checkAgentRuns } from "./agent.mjs";
 import { fixture } from "./fixture.mjs";
 
+const outdir = await buildTestBundles();
 const server = fixture();
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = "http://127.0.0.1:" + server.address().port;
-const dir = path.resolve("dist/extension");
-let browser;
+const agentMode = process.argv.includes("--mcp");
+const dir = path.join(outdir, "extension");
+let agent, browser;
 try {
+  if (agentMode) {
+    agent = await connectClient(outdir);
+    const offline = await agent.client.listTools({}, { timeout: 5000 });
+    assert.deepEqual(offline.tools, [], "Chrome is closed");
+  }
   browser = await chromium.launchPersistentContext("", {
     channel: "chromium",
     headless: !process.argv.includes("--headed"),
     args: ["--load-extension=" + dir, "--disable-extensions-except=" + dir],
   });
+  if (agent && !agent.connected) await agent.nextChange();
   const worker =
     browser.serviceWorkers()[0] ?? (await browser.waitForEvent("serviceworker"));
   const lastRun = () =>
@@ -59,7 +69,12 @@ try {
   await page.getByRole("button", { name: "Details" }).click();
   await panel.getByRole("button", { name: "Review recording" }).click();
   await panel.getByLabel("Recording name").fill("Find a book");
-  await panel.getByRole("button", { name: "Save recording" }).click();
+  if (agent)
+    await panel.getByLabel("Agent tool description").fill("Search the bookstore by title.");
+  await Promise.all([
+    agent?.nextChange(),
+    panel.getByRole("button", { name: "Save recording" }).click(),
+  ]);
   await panel.getByText("Find a book", { exact: true }).waitFor();
   const [book] = await worker.evaluate(
     async () => (await chrome.storage.local.get("recordings")).recordings,
@@ -68,6 +83,7 @@ try {
   assert.equal(book.steps[0].target.label, "Book title");
   assert.ok(!JSON.stringify(book).includes("Solar System"));
 
+  if (agent) await checkAgentRuns(agent.client, book, page, browser);
   const punctuation = "Ender's Game: Dr. Who (2nd ed.) & 100%";
   await page.goto(base + "/books");
   {
@@ -94,11 +110,14 @@ try {
   // 2. Shop: a stray click, a styled checkbox, a card chosen among identical
   // buttons below a fixed cookie bar, and an alert that names the product.
   panel.once("dialog", (d) => d.accept());
-  await panel
-    .locator(".row", { hasText: "Find a book" })
-    .getByRole("button", { name: "Delete" })
-    .click();
+  await Promise.all([
+    agent?.nextChange(),
+    panel.locator(".row", { hasText: "Find a book" }).getByRole("button", { name: "Delete" }).click(),
+  ]);
   await panel.getByText("Saved recordings will appear here.").waitFor();
+  if (agent) {
+    assert.deepEqual((await agent.client.listTools()).tools, [], "deleted tool still listed");
+  }
   await page.goto(base + "/shop");
   await panel.reload();
   await panel.getByRole("button", { name: "Start recording" }).click();
@@ -130,6 +149,7 @@ try {
     await tab.close();
   }
 } finally {
+  await agent?.client.close();
   await browser?.close();
   server.close();
 }

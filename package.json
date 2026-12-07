@@ -1,13 +1,14 @@
 {
   "name": "show-me-once",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && node scripts/build.mjs",
     "fixture": "node tests/fixture.mjs",
-    "test": "npm run build && node tests/milestone.mjs",
-    "test:tasks": "npm run build && node tests/tasks.mjs"
+    "test": "tsc --noEmit && node tests/milestone.mjs",
+    "test:tasks": "tsc --noEmit && node tests/tasks.mjs",
+    "test:agent": "tsc --noEmit && node tests/tasks.mjs --mcp"
   },
   "engines": {
     "node": ">=22"

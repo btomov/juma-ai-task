@@ -1,4 +1,6 @@
-export const bridgePort = 39271;
+// Each stdio client owns a local server. Two slots let Code and Desktop share Chrome.
+declare const __BRIDGE_PORTS__: number[];
+export const bridgePorts = __BRIDGE_PORTS__;
 export const stepDelaysMs = [0, 500, 1000, 2000, 3000];
 export function manualStepDelay(value: unknown): number {
   return typeof value === "number" && stepDelaysMs.includes(value) ? value : 1000;
@@ -95,6 +97,7 @@ export interface Step {
   input?: InputEvidence;
 }
 export interface Task {
+  description?: string;
   id: string;
   name: string;
   start: string;
@@ -111,6 +114,7 @@ export interface StepOutcome {
   detail: string;
 }
 export interface Result {
+  finalOrigin?: string;
   runId: string;
   recordingId?: string;
   inputs?: Values;

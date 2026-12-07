@@ -8,7 +8,9 @@ import {
   type Task,
   type Values,
 } from "../shared";
-import { startBridge } from "./bridge";
+import { agentTool } from "../agent-tools";
+import { RunQueue } from "./run-queue";
+import { startBridge, type Progress } from "./bridge";
 import { inferStep } from "./checks";
 import { sensitiveValue } from "./evidence";
 import { ask, inject, replay } from "./runner";
@@ -22,50 +24,61 @@ const library = async (): Promise<Task[]> =>
   );
 const draft = async (): Promise<Draft | undefined> =>
   (await session.get("draft")).draft as Draft | undefined;
-let active: AbortController | undefined;
+const queue = new RunQueue();
 let runTab: number | undefined;
 
-async function execute(id: string, values: Values = {}, stepDelayMs = 0) {
-  if (active) throw Error("Another run is active.");
-  const controller = new AbortController();
-  active = controller;
-  try {
+async function execute(
+  id: string,
+  values: Values,
+  { controller = new AbortController(), progress, delay = 0 }: {
+    controller?: AbortController;
+    progress?: Progress;
+    delay?: number;
+  } = {},
+) {
+  if (queue.busy) progress?.(0);
+  return queue.add(controller, async () => {
+    // Record setup publishes its draft only after the recorder is armed.
+    await writes;
     if (await draft()) throw Error("Finish the current recording first.");
+    // Read again at execution time: a waiting recording may have been deleted.
     const task = (await library()).find((r) => r.id === id);
     if (!task) throw Error("Recording no longer exists.");
-    const missing = task.steps.some(
-      (step, i) =>
-        step.action === "fill" &&
-        (typeof values[i] !== "string" || sensitiveValue(values[i])),
-    );
-    if (missing) throw Error("Supply a non-sensitive value for each input.");
-    await session.set({ running: task.name });
-    const onTab = (tab: number) => (runTab = tab);
-    const result = await replay(
-      task,
-      controller.signal,
-      onTab,
-      values,
-      stepDelayMs,
-    );
-    await local.set({ lastRun: result, ["run_" + result.runId]: result });
-    return result;
-  } finally {
-    runTab = undefined;
-    active = undefined;
-    await session.remove("running");
-  }
+    if (
+      task.steps.some(
+        (step, i) =>
+          step.action === "fill" &&
+          (typeof values?.[i] !== "string" || sensitiveValue(values[i])),
+      )
+    )
+      throw Error("Supply a non-sensitive value for each input.");
+    controller.signal.throwIfAborted();
+    try {
+      await session.set({ running: task.name });
+      const result = await replay(
+        task,
+        controller.signal,
+        (tab) => {
+          runTab = tab;
+        },
+        values,
+        delay,
+        progress,
+      );
+      await local.set({ lastRun: result, ["run_" + result.runId]: result });
+      return result;
+    } finally {
+      runTab = undefined;
+      await session.remove("running");
+    }
+  });
 }
 
-const publish = startBridge({
-  // Tasks that take text inputs run from the panel until parameterized
-  // tools land.
+const bridge = startBridge({
   tools: async () =>
-    (await library())
-      .filter((r) => !r.steps.some((s) => s.action === "fill"))
-      .map(({ id, name }) => ({ id, name })),
-  run: (id) => execute(id),
-  cancel: () => active?.abort(),
+    (await library()).filter((task) => !sensitiveValue(task.name)).map(agentTool),
+  run: (id, values, controller, progress) =>
+    execute(id, values, { controller, progress }),
 });
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 
@@ -136,7 +149,7 @@ function addStep(d: Draft, msg: Message) {
 }
 
 async function fromPage(msg: Message, tab: chrome.tabs.Tab) {
-  if (msg.type === "stopRun" && tab.id === runTab) return active?.abort();
+  if (msg.type === "stopRun" && tab.id === runTab) return queue.stop();
   if (msg.type === "documentReady") {
     const current = await draft();
     if (recording(current, tab.id)) await arm(current);
@@ -154,28 +167,31 @@ async function fromPage(msg: Message, tab: chrome.tabs.Tab) {
 
 async function fromPanel(msg: Message) {
   switch (msg.type) {
-    case "record": {
-      if (active || (await draft()))
-        throw Error("Another operation is active.");
-      const tab = await chrome.tabs.get(msg.tabId);
-      const fresh: Draft = {
-        tabId: msg.tabId,
-        start: startUrl(tab.url!),
-        steps: [],
-        share: !!msg.share,
-      };
-      await startRecorderScript();
-      await inject(msg.tabId);
-      await session.set({ draft: fresh });
-      try {
-        await arm(fresh);
-      } catch (e) {
-        await session.remove("draft");
-        await stopRecorderScript();
-        throw e;
-      }
+    case "connect":
+      bridge.wake();
       return;
-    }
+    case "record":
+      return enqueue(async () => {
+        if (queue.busy || (await draft()))
+          throw Error("Another operation is active.");
+        const tab = await chrome.tabs.get(msg.tabId);
+        const fresh: Draft = {
+          tabId: msg.tabId,
+          start: startUrl(tab.url!),
+          steps: [],
+          share: !!msg.share,
+        };
+        try {
+          await startRecorderScript();
+          await inject(msg.tabId);
+          await arm(fresh);
+          await session.set({ draft: fresh });
+        } catch (e) {
+          await ask(msg.tabId, "disarm").catch(() => {});
+          await stopRecorderScript();
+          throw e;
+        }
+      });
     case "review": {
       const current = await draft();
       if (!current) throw Error("No active recording.");
@@ -203,11 +219,19 @@ async function fromPanel(msg: Message) {
         throw Error("Review the verification check first.");
       const name = String(msg.name).trim().slice(0, 60);
       if (!name) throw Error("Name the recording.");
+      if (sensitiveValue(name)) throw Error("Use a name without secrets.");
       const recordings = await library();
-      recordings.push(toTask(current, name, msg.withheld ?? []));
+      const task = toTask(current, name, msg.withheld ?? []);
+      const description = String(msg.description ?? "")
+        .trim()
+        .slice(0, 240);
+      if (description && sensitiveValue(description))
+        throw Error("Use a description without secrets.");
+      if (description) task.description = description;
+      recordings.push(task);
       await local.set({ recordings });
       await session.remove("draft");
-      return publish();
+      return bridge.publish();
     }
     case "discard": {
       const d = await draft();
@@ -218,14 +242,16 @@ async function fromPanel(msg: Message) {
     case "delete": {
       const recordings = (await library()).filter((r) => r.id !== msg.id);
       await local.set({ recordings });
-      return publish();
+      return bridge.publish();
     }
     case "run": {
       const { stepDelayMs } = await local.get("stepDelayMs");
-      return execute(msg.id, msg.values, manualStepDelay(stepDelayMs));
+      return execute(msg.id, msg.values ?? {}, {
+        delay: manualStepDelay(stepDelayMs),
+      });
     }
     case "stop":
-      active?.abort();
+      queue.stop();
       return;
   }
 }

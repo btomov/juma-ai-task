@@ -171,6 +171,7 @@ for (const type of ["review", "discard", "stop"])
 el("record").onclick = () => {
   closeInputs();
   nameInput.value = "";
+  (el("description") as HTMLInputElement).value = "";
   return act("record", {
     tabId: Number(tabSelect.value),
     share: (el("share") as HTMLInputElement).checked,
@@ -179,6 +180,7 @@ el("record").onclick = () => {
 el("save").onclick = () =>
   act("save", {
     name: nameInput.value,
+    description: (el("description") as HTMLInputElement).value,
     withheld: Array.from(
       el("check").querySelectorAll<HTMLInputElement>("input:not(:checked)"),
       (box) => Number(box.value),
@@ -187,3 +189,4 @@ el("save").onclick = () =>
 chrome.storage.onChanged.addListener(render);
 window.addEventListener("focus", () => tabs().then(render));
 tabs().then(render);
+void chrome.runtime.sendMessage({ type: "connect" }).catch(() => {});
