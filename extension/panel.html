@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Show Me Once</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <span class="mark" aria-hidden="true">◉</span> Show Me Once
+      </header>
+      <section>
+        <h1>Record a click.</h1>
+        <div id="setup">
+          <label for="tabs">Browser tab</label
+          ><select id="tabs"></select
+          ><button id="record">Start recording</button>
+        </div>
+        <div id="capture" hidden>
+          <p id="instruction" role="status"></p>
+          <button id="review">Review click</button>
+          <div id="details" hidden>
+            <label for="name">Recording name</label
+            ><input id="name" maxlength="60" placeholder="Name this action" />
+            <h3>Verification</h3>
+            <p id="check"></p>
+            <button id="save">Save recording</button>
+          </div>
+          <button class="secondary" id="discard">Discard</button>
+        </div>
+        <p role="alert" id="error"></p>
+      </section>
+      <section>
+        <h2>Library</h2>
+        <div id="library"></div>
+      </section>
+      <section id="activity" hidden>
+        <h2>Run activity</h2>
+        <p id="status" role="status"></p>
+        <button id="stop" class="secondary" hidden>Stop run</button>
+      </section>
+    </main>
+    <script src="panel.js"></script>
+  </body>
+</html>

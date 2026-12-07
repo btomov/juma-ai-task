@@ -10,7 +10,8 @@
     "scripting",
     "storage",
     "alarms",
-    "activeTab"
+    "activeTab",
+    "sidePanel"
   ],
   "host_permissions": [
     "http://*/*",
@@ -21,5 +22,8 @@
   },
   "background": {
     "service_worker": "worker.js"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
   }
 }
