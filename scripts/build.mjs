@@ -11,6 +11,7 @@ await Promise.all([
     bundle: true,
     outdir: "dist/extension",
     target: "chrome120",
+    loader: { ".css": "text" },
   }),
   build({
     entryPoints: ["server/main.ts"],

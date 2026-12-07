@@ -1,3 +1,4 @@
+import { createReplayOverlay } from "./replay-overlay";
 import type { Observation, State, Target, Step } from "../shared";
 
 import {
@@ -252,7 +253,7 @@ function matches(target: Target) {
     ),
   );
 }
-function probe(target: Target, point: boolean) {
+function probe(target: Target, point: boolean, overlay?: ReturnType<typeof createReplayOverlay>) {
   const items = matches(target);
   if (items.length !== 1) return { count: items.length, state: null };
   const el = items[0];
@@ -263,14 +264,12 @@ function probe(target: Target, point: boolean) {
     inline: "nearest",
     behavior: "instant",
   });
-  const rect = () => {
-    const b = el.getBoundingClientRect();
-    return {
-      x: (Math.max(0, b.left) + Math.min(innerWidth, b.right)) / 2,
-      y: (Math.max(0, b.top) + Math.min(innerHeight, b.bottom)) / 2,
-    };
+  const bounds = el.getBoundingClientRect();
+  const b = {
+    x: (Math.max(0, bounds.left) + Math.min(innerWidth, bounds.right)) / 2,
+    y: (Math.max(0, bounds.top) + Math.min(innerHeight, bounds.bottom)) / 2,
   };
-  const b = rect();
+  overlay?.clearHitPoint(b);
   let hit = document.elementFromPoint(b.x, b.y);
   while (hit?.shadowRoot) {
     const inner = hit.shadowRoot.elementFromPoint(b.x, b.y);
@@ -278,11 +277,11 @@ function probe(target: Target, point: boolean) {
     hit = inner;
   }
   if (!el.contains(hit)) return result;
-  return { ...result, point: b };
+  return { ...result, point: b, bounds: bounds.toJSON() };
 }
 
 function install() {
-  let overlay: HTMLElement | undefined;
+  let overlay: ReturnType<typeof createReplayOverlay> | undefined;
   let armed = false;
   let guard: Element | undefined;
   let delivery = "pending";
@@ -305,7 +304,10 @@ function install() {
           delivery = "missed";
           e.preventDefault();
           e.stopImmediatePropagation();
-        } else if (type === "click") delivery = "landed";
+        } else if (type === "click") {
+          delivery = "landed";
+          if (e instanceof MouseEvent) overlay?.click(e.clientX, e.clientY);
+        }
       },
       true,
     );
@@ -499,6 +501,8 @@ function install() {
         const opts = Array.from(el.options).filter(
           (o) => digest(o.value) === msg.option && !o.disabled,
         );
+        if (focused && msg.focus && opts.length === 1)
+          overlay?.select(el, safeLabel(opts[0].text));
         reply({
           focused,
           option: opts.length === 1 ? opts[0].text : undefined,
@@ -512,24 +516,15 @@ function install() {
       return;
     }
     if (msg.type === "progress") {
-      overlay?.remove();
-      overlay = document.createElement("div");
-      overlay.style.cssText =
-        "all:initial;position:fixed;right:12px;bottom:12px;z-index:2147483647;pointer-events:none";
-      const shadow = overlay.attachShadow({ mode: "closed" });
-      const bar = document.createElement("div");
-      bar.style.cssText =
-        "background:#173e32;color:white;font:14px system-ui;padding:10px 12px;border-radius:8px;display:flex;align-items:center;gap:12px";
-      bar.textContent = "Running · " + msg.name;
-      const stop = document.createElement("button");
-      stop.textContent = "Stop";
-      stop.style.cssText = "pointer-events:auto;font:inherit;cursor:pointer";
-      stop.onclick = (e) => {
-        if (e.isTrusted) void chrome.runtime.sendMessage({ type: "stopRun" });
-      };
-      bar.append(stop);
-      shadow.append(bar);
-      document.documentElement.append(overlay);
+      overlay ??= createReplayOverlay(() => {
+        void chrome.runtime.sendMessage({ type: "stopRun" });
+      });
+      overlay.progress(msg.name);
+      reply(true);
+      return;
+    }
+    if (msg.type === "aim") {
+      overlay?.aim(msg.point, msg.bounds);
       reply(true);
       return;
     }
@@ -574,7 +569,7 @@ function install() {
       msg.type === "snapshot"
         ? snapshot(hasInputs && !share)
         : msg.type === "probe"
-          ? probe(msg.target, msg.point)
+          ? probe(msg.target, msg.point, overlay)
           : null;
     if (!task) return;
     Promise.resolve(task).then(reply, () => reply(null));

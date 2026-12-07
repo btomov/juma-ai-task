@@ -199,7 +199,8 @@ export async function replay(
             type: "mouseMoved",
             ...first.point,
           });
-          await delay(100);
+          await ask(tab, "aim", { point: first.point, bounds: first.bounds });
+          await pauseBetweenSteps(200, signal);
           const again = await probe();
           if (
             again.point?.x === first.point.x &&
