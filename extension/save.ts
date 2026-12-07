@@ -32,6 +32,11 @@ export function startUrl(href: string) {
   } else {
     url.hash = "";
   }
+  for (const part of (url.pathname + "/" + url.hash).split("/")) {
+    let value = part;
+    try { value = decodeURIComponent(part); } catch { /* Check literal escapes. */ }
+    if (sensitiveValue(value)) throw Error("Choose a starting URL without secret-looking values.");
+  }
   return url.href;
 }
 
@@ -68,6 +73,8 @@ export function toTask(draft: Draft, name: string, withheld: number[]): Task {
       before: { origin, pathDigest, landmarks: [] },
       target: { ...step.target, label: scrub(step.target.label) },
     };
+    if (withheld.some((index) => index <= i))
+      saved.screenshot = { reason: "An earlier or current input was withheld at Save." };
     const check = saved.check;
     if (check?.kind === "appearance")
       saved.check = {

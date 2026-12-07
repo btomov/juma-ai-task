@@ -86,7 +86,14 @@ export interface InputEvidence {
   echo?: string;
   example?: string;
 }
+export type Box = [x: number, y: number, width: number, height: number];
+// Coordinates use the original CSS viewport, regardless of image compression.
+export type Screenshot =
+  | (({ data: string } | { imageId: string }) & { width: number; height: number; target?: Box })
+  | { reason: string };
+
 export interface Step {
+  screenshot?: Screenshot;
   action: Action;
   target: Target;
   before: Observation;
@@ -109,11 +116,14 @@ export type Message = { type: string; [field: string]: any };
 // Run inputs keyed by the index of their fill step.
 export type Values = Record<string, string>;
 export interface StepOutcome {
+  screenshot?: Screenshot;
   action: string;
   outcome: "passed" | "satisfied" | "stopped" | "pending";
   detail: string;
 }
 export interface Result {
+  startedAt?: string;
+  recording?: Task;
   finalOrigin?: string;
   runId: string;
   recordingId?: string;

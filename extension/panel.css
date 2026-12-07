@@ -158,3 +158,13 @@ select:focus-visible {
 #parameters {
   margin-top: 16px;
 }
+
+.row { flex-wrap: wrap; gap: 6px; }
+.row > span { flex-basis: 100%; }
+.row > button { padding: 6px 12px; }
+
+details { font-size: 13px; margin: 4px 0; color: #47574e; }
+summary { cursor: pointer; }
+.step-image { position: relative; overflow: hidden; border: 1px solid #bbc6bd; margin: 6px 0; }
+.step-image img { display: block; width: 100%; }
+.step-image span { position: absolute; outline: 2px solid #167257; background: #39916f24; }

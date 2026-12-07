@@ -47,6 +47,8 @@ export function createReplayOverlay(stopRun: () => void) {
   }
 
   return {
+    host,
+    captureMode(hidden: boolean) { host.toggleAttribute("data-capture", hidden); },
     progress(name: string) {
       progress.textContent = "Running · " + name;
       caption.hidden = outline.hidden = true;

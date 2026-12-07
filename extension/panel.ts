@@ -1,3 +1,5 @@
+import { preview } from "./preview";
+import { downloadArchive } from "./archive";
 import {
   isTask,
   manualStepDelay,
@@ -70,7 +72,7 @@ async function render() {
       title.textContent = summary(s);
       const note = document.createElement("div");
       note.textContent = verification(s, steps);
-      item.append(title, note);
+      item.append(title, note, preview(s.screenshot));
       if (s.input?.example !== undefined) {
         const label = document.createElement("label");
         label.className = "choice";
@@ -78,9 +80,17 @@ async function render() {
         box.type = "checkbox";
         box.checked = true;
         box.value = String(i);
-        label.append(box, " Keep example value");
+        box.onchange = () => {
+          const first = el("check").querySelector<HTMLInputElement>("input:not(:checked)");
+          Array.from(el("check").children).forEach((row, index) => {
+            const shot = first && index >= Number(first.value)
+              ? { reason: "Image withheld with this input." } : steps[index].screenshot;
+            row.querySelector("details")?.replaceWith(preview(shot));
+          });
+        };
+        label.append(box, " Keep example value “" + s.input.example + "”");
         item.append(label);
-      }
+      } else if (s.action === "fill") item.append("Input value withheld");
       el("check").append(item);
     });
   } else if (!d?.reviewed) el("check").replaceChildren();
@@ -132,16 +142,32 @@ async function render() {
       if (confirm("Delete “" + rec.name + "”? Agents will no longer see this tool."))
         void act("delete", { id: rec.id });
     };
-    row.append(label, run, remove);
+    const saveFile = document.createElement("button");
+    saveFile.textContent = "Export";
+    saveFile.className = "secondary";
+    saveFile.onclick = () => exportFile(rec);
+    row.append(label, run, saveFile, remove);
     el("library").append(row);
   }
   el("activity").hidden = !running && !lastRun;
   el("stop").hidden = !running;
+  el("run-exports").hidden = !!running || !lastRun;
+  if (!running && lastRun) void listRuns(lastRun).catch(() => {
+    listedRun = "";
+    el("error").textContent = "Could not read the run history.";
+  });
   el("outcomes").replaceChildren();
   if (!running && lastRun?.steps)
-    for (const step of lastRun.steps) {
+    for (const [index, step] of lastRun.steps.entries()) {
       const row = document.createElement("li");
       row.textContent = step.action + " · " + step.outcome;
+      if (lastRun.recording?.steps[index]?.action === "fill") {
+        const input = document.createElement("div");
+        input.textContent = lastRun.inputs?.[index] === undefined
+          ? "Input value withheld" : "Input · " + lastRun.inputs[index];
+        row.append(input);
+      }
+      if (step.outcome !== "pending") row.append(preview(step.screenshot));
       el("outcomes").append(row);
     }
   el("status").textContent = running
@@ -150,6 +176,41 @@ async function render() {
       ? lastRun.outcome.toUpperCase() + " · " + lastRun.reason
       : "";
 }
+const runSelect = el("saved-runs") as HTMLSelectElement;
+let listedRun = "";
+async function listRuns(last: Result) {
+  if (listedRun === last.runId) return;
+  listedRun = last.runId;
+  const exportButton = el("export-run") as HTMLButtonElement;
+  exportButton.disabled = true;
+  const local = chrome.storage.local;
+  const keys = typeof local.getKeys === "function" ? await local.getKeys() : Object.keys(await local.get(null));
+  const history = Object.values(await local.get(keys.filter((key) => key.startsWith("run_")))) as Result[];
+  const previous = history.filter((r) => r.runId !== last.runId)
+    .sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? ""));
+  if (listedRun !== last.runId) return;
+  runSelect.replaceChildren(...[last, ...previous].map((r) => {
+    const time = r.startedAt ? new Date(r.startedAt).toLocaleString() : r.runId.slice(0, 8);
+    return new Option((r.recording?.name ?? "Run") + " · " + r.outcome + " · " + time, r.runId);
+  }));
+  exportButton.disabled = false;
+}
+async function exportFile(task?: Task, result?: Result) {
+  try {
+    await downloadArchive(task, result);
+  } catch (error) {
+    el("error").textContent = error instanceof Error ? error.message : "Could not export the saved file.";
+  }
+}
+el("export-run").onclick = async () => {
+  const key = "run_" + runSelect.value;
+  const saved = await chrome.storage.local.get([key, "lastRun", "recordings"]);
+  const last = saved.lastRun as Result | undefined;
+  const run = (saved[key] ?? (last?.runId === runSelect.value && last)) as Result | undefined;
+  if (!run) return;
+  const source = (saved.recordings as Task[] | undefined)?.find((r) => r.id === run.recordingId);
+  await exportFile(source, run);
+};
 function closeInputs() {
   el("parameters").hidden = true;
   el("inputs").replaceChildren();

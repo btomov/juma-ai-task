@@ -1,5 +1,6 @@
 // Content script: records user actions and answers the runner's questions
 // about the page. Runs in the isolated world of every recorded or replayed tab.
+import { measureFrame } from "./frame";
 import type { Message } from "../shared";
 import {
   clickTargets,
@@ -79,12 +80,19 @@ function install() {
   }
 
   const handlers: Record<string, (msg: Message) => unknown> = {
-    arm: (msg) => recorder.arm({ share: !!msg.share, inputs: msg.inputs }),
+    arm: (msg) => {
+      if (!recorder.armed()) recorder.arm({ share: !!msg.share, inputs: msg.inputs });
+    },
     disarm: () => recorder.disarm(),
     flush: () => {
       recorder.flush();
       return pending;
     },
+    measureFrame: (msg) => {
+      if (msg.recording && !recorder.armed()) return null;
+      return measureFrame(msg.privateText || recorder.privateText(), overlay?.host, msg.target);
+    },
+    captureMode: (msg) => overlay?.captureMode(!!msg.hidden),
     snapshot: (msg) => snapshot(msg.inputs ?? recorder.inputs()),
     probe: (msg) => probe(msg.target, msg.point, overlay?.clearHitPoint),
     quiet: () => performance.now() - lastMutation,

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
+import { readFile } from "node:fs/promises";
 import { buildTestBundles } from "../scripts/build.mjs";
 import { chromium } from "playwright";
 import { connectClient, checkAgentRuns } from "./agent.mjs";
@@ -56,7 +57,9 @@ try {
 
   // 1. Book search: the title field is replaced mid-typing (as on Wikipedia),
   // and replay types punctuation that used to arrive as arrow and delete keys.
+  if (!agent) await panel.locator("#share").check();
   await panel.getByRole("button", { name: "Start recording" }).click();
+  await panel.getByRole("button", { name: "Review recording" }).waitFor();
   const title = page.getByLabel("Book title");
   await title.click();
   await title.pressSequentially("Solar System", { delay: 30 });
@@ -69,6 +72,7 @@ try {
   await page.getByRole("button", { name: "Details" }).click();
   await panel.getByRole("button", { name: "Review recording" }).click();
   await panel.getByLabel("Recording name").fill("Find a book");
+  if (!agent) await panel.getByLabel(/Keep example value/).uncheck();
   if (agent)
     await panel.getByLabel("Agent tool description").fill("Search the bookstore by title.");
   await Promise.all([
@@ -79,7 +83,8 @@ try {
   const [book] = await worker.evaluate(
     async () => (await chrome.storage.local.get("recordings")).recordings,
   );
-  assert.equal(book.steps.length, 5, "one fill step despite the replaced field");
+  assert.equal(book.steps.length, 5, "expected one fill despite field replacement: " + book.steps.map((s) => s.action).join(", "));
+  if (!agent) assert.ok(book.steps.every((s) => s.screenshot?.reason), "withholding at Save drops affected images");
   assert.equal(book.steps[0].target.label, "Book title");
   assert.ok(!JSON.stringify(book).includes("Solar System"));
 
@@ -118,9 +123,19 @@ try {
   if (agent) {
     assert.deepEqual((await agent.client.listTools()).tools, [], "deleted tool still listed");
   }
+  const [file] = await Promise.all([
+    panel.waitForEvent("download"), panel.getByRole("button", { name: "Export run" }).click(),
+  ]);
+  const archive = JSON.parse(await readFile(await file.path(), "utf8"));
+  assert.equal(archive.recording.id, book.id, "deleting a recording must preserve its run history");
+  assert.deepEqual(archive.run.inputs, {});
+  assert.equal(archive.run.steps[3].outcome, "stopped");
+  assert.equal(archive.run.steps[4].outcome, "pending");
+  assert.ok(!JSON.stringify(archive).includes("Milky Way"));
   await page.goto(base + "/shop");
   await panel.reload();
   await panel.getByRole("button", { name: "Start recording" }).click();
+  await panel.getByRole("button", { name: "Review recording" }).waitFor();
   await page.locator("#intro").click();
   await page.getByText("Gift wrap").click();
   await page
@@ -129,6 +144,7 @@ try {
     .click();
   await page.getByRole("alert").waitFor();
   await panel.getByRole("button", { name: "Review recording" }).click();
+  await panel.getByLabel("Recording name").waitFor();
   const checks = await panel.locator("#check li").allInnerTexts();
   assert.equal(checks.length, 2, "the stray click is ignored: " + checks.join(" | "));
   assert.match(checks[1], /Added The Hobbit to cart/);

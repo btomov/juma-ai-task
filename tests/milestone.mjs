@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -39,9 +39,20 @@ try {
     false,
     "Synthetic click must be rejected",
   );
+  const sourceTab = await worker.evaluate(async () =>
+    (await chrome.tabs.query({})).find((t) => t.title === "Interaction fixture").id);
+  const maskPoint = await page.evaluate(() => {
+    const field = document.createElement("input");
+    field.value = "ordinary prefilled value";
+    field.style.background = "red";
+    document.body.append(field);
+    const r = field.getBoundingClientRect();
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  });
   const panel = await browser.newPage();
   await panel.goto(new URL("panel.html", worker.url()).href);
   await panel.getByRole("button", { name: "Start recording" }).click();
+  await panel.getByRole("button", { name: "Review recording" }).waitFor();
   await page.bringToFront();
   await page.getByRole("button", { name: "Reveal" }).click();
   await page.getByRole("status").waitFor();
@@ -51,6 +62,28 @@ try {
   await panel.getByLabel("Recording name").fill("Reveal result");
   await panel.getByRole("button", { name: "Save recording" }).click();
   await panel.getByText("Reveal result", { exact: true }).waitFor();
+  async function exported(button) {
+    const [download] = await Promise.all([panel.waitForEvent("download"), button.click()]);
+    return JSON.parse(await readFile(await download.path(), "utf8"));
+  }
+  const recording = await exported(panel.getByRole("button", { name: "Export", exact: true }));
+  assert.equal(recording.kind, "recording");
+  assert.equal(recording.version, 1);
+  const recordedShot = recording.recording.steps[0].screenshot;
+  assert.match(recordedShot.data ?? "", /^data:image\/webp;base64,/, JSON.stringify(recordedShot.reason));
+  assert.ok(recordedShot.target[2] > 0);
+  const pixel = await panel.evaluate(async ({ shot, point }) => {
+    const img = new Image();
+    img.src = shot.data;
+    await img.decode();
+    const canvas = new OffscreenCanvas(img.width, img.height);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    return [...ctx.getImageData(point[0] * img.width / shot.width, point[1] * img.height / shot.height, 1, 1).data];
+  }, { shot: recordedShot, point: maskPoint });
+  assert.ok([184, 194, 192].every((v, i) => Math.abs(pixel[i] - v) < 6),
+    "exported image must cover prefilled input pixels");
+
   const [{ id }] = await worker.evaluate(
     async () => (await chrome.storage.local.get("recordings")).recordings,
   );
@@ -106,8 +139,33 @@ try {
         result.reason,
         /click reached “Reveal”, but “Revealed” did not appear within 10 seconds/,
       );
-    console.log(JSON.stringify(result));
+    const archive = await exported(panel.getByRole("button", { name: "Export run", exact: true }));
+    assert.equal(archive.run.runId, result.runId);
+    assert.equal(archive.run.outcome, result.outcome);
+    assert.equal(archive.recording.id, id);
+    assert.match(archive.run.steps[0].screenshot.data, /^data:image\/webp;base64,/);
+    assert.ok(!JSON.stringify(archive).includes('"imageId"'));
+    console.log(result.outcome, "·", result.reason);
   }
+  // Secret-shaped text elsewhere on the page withholds the entire frame.
+  await page.evaluate(() => localStorage.removeItem("disabled"));
+  await page.reload();
+  await panel.locator("#tabs").selectOption(String(sourceTab));
+  await page.evaluate(() => {
+    const note = document.createElement("p");
+    note.textContent = "sk-fixture000000000000";
+    document.body.append(note);
+  });
+  await panel.getByRole("button", { name: "Start recording" }).click();
+  await panel.getByRole("button", { name: "Review recording" }).waitFor();
+  await page.getByRole("button", { name: "Reveal" }).click();
+  await panel.getByRole("button", { name: "Review recording" }).click();
+  await panel.getByLabel("Recording name").fill("Private page");
+  await panel.getByRole("button", { name: "Save recording" }).click();
+  const privateArchive = await exported(panel.locator(".row", { hasText: "Private page" }).getByText("Export"));
+  assert.ok(privateArchive.recording.steps[0].screenshot.reason);
+  assert.ok(!JSON.stringify(privateArchive).includes("sk-fixture"));
+
 } finally {
   await client?.close();
   await browser?.close();

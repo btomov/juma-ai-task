@@ -13,9 +13,21 @@ Record a task in Chrome, then replay it in a fresh tab with different text input
 
 Sharing typed examples is off by default. Turn it on before recording to prefill the run form. On review, uncheck an individual example to withhold it. The saved run retains values only for parameters whose retention was enabled.
 
+## Review and export
+
+Expand **View screenshot** beside a step on the review screen or in Run activity. The outline shows the target at capture time. Choose **Export** beside a saved recording for a single `.recording.json` file. In **Run activity**, choose a saved run and **Export run** for a `.run.json` file. Agent and panel runs appear in the same list. A new run keeps its step definitions even if you later delete the recording.
+
+Each file identifies its format (`show-me-once`), schema version (`1`) and kind. Recording steps include their target, verification check and any retained example. A run file includes the recording definition, permitted run inputs keyed by step index, and each step’s outcome. Screenshots carry an embedded WebP, CSS viewport dimensions and optional target bounds `[x, y, width, height]`. Unavailable images carry a reason. Older recordings export with their original step data. The standalone viewer is a later milestone.
+
+During recording the extension samples the selected tab and pairs an action with a frame using the document, viewport, target identity and bounds. During replay it captures the resolved target directly. A missing or ambiguous target can have a page image without an outline. Capture failures leave the action and its verification intact.
+
+Images are checked before and after capture. Fields and media are covered before compression. Once an unshared input has been entered, subsequent captures also cover rendered text so partial and reformatted echoes stay private. Credential fields, recognizable secret text and content the scanner cannot inspect can cause a whole image to be withheld. Unchecking **Keep example value** at Save drops images from that fill step onward. Use public pages for samples. Arbitrary confidential prose without a recognizable field, label or value pattern cannot be reliably classified.
+
+Only sanitized images enter extension storage. Drafts use session storage. Saved images use local storage with the `unlimitedStorage` permission, and MCP results contain only run summaries. Capture uses the selected tab’s debugger connection, which also works when another tab is in front. [Chrome debugger API](https://developer.chrome.com/docs/extensions/reference/api/debugger) · [Chrome storage API](https://developer.chrome.com/docs/extensions/reference/api/storage)
+
 ## Call a recording from an agent
 
-Use Node 22+ and Chrome 120+. After building, reload the unpacked extension and confirm **v0.3.0** in the panel. Keep Chrome open. Existing multi-step recordings acquire tool parameters automatically.
+Use Node 22+ and Chrome 120+. After building, reload the unpacked extension and confirm **v0.4.0** in the panel. Keep Chrome open. Existing multi-step recordings acquire tool parameters automatically.
 
 **Claude Code.** From this repository, register the server once:
 
@@ -62,7 +74,7 @@ The page script collects text entry as a parameter, native selections as fixed c
 
 The worker resolves the current control using its role, label, identifying attributes and enclosing item. It waits for the page to settle, checks hit-testing, and dispatches browser input with the Chrome debugger. Text is typed key by key with US-layout key codes, so punctuation such as `Dr. Who (2nd ed.)` arrives as characters rather than arrow or delete keys. A failed check ends the run before subsequent actions, with a reason that names what was missing.
 
-The extension connects to local stdio MCP servers on loopback ports 39271 and 39272. Each server validates Host and the pinned extension Origin. The server maps named parameters to fill steps. The worker serializes browser access and uses the same runner and Stop control as a manual run. Screenshots, exports and the standalone viewer belong to later milestones.
+The extension connects to local stdio MCP servers on loopback ports 39271 and 39272. Each server validates Host and the pinned extension Origin. The server maps named parameters to fill steps. The worker serializes browser access and uses the same runner and Stop control as a manual run.
 
 ## Coverage
 

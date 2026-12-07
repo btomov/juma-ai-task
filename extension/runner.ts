@@ -22,6 +22,7 @@ import {
 } from "./checks";
 import type { Aimed, Probe } from "./dom";
 import { digest, knownInput, targetKey, variants } from "./evidence";
+import { runScreenshot } from "./screenshots";
 import { pressBackspace, pressEnter, selectAll, typeText } from "./keyboard";
 
 export const delay = (ms: number) =>
@@ -415,6 +416,13 @@ export async function replay(
   const result: Result = {
     runId: crypto.randomUUID(),
     recordingId: task.id,
+    startedAt: new Date().toISOString(),
+    recording: {
+      ...task,
+      steps: steps.map(({ screenshot, input, ...step }) => ({
+        ...step, ...(input ? { input: { variants: {} } } : {}),
+      })),
+    },
     outcome: "stopped",
     verifiedSteps: 0,
     reason: "",
@@ -470,6 +478,12 @@ export async function replay(
         throw Error("The task left the recorded site.");
       checkPreconditions(run, step, before);
       const ready = await resolve(run, step);
+      outcomes[index].screenshot = await runScreenshot(tab, {
+        privateText: known(run, index - 1).some((i) => i.hidden),
+        origin: step.before.origin,
+        target: step.target,
+      });
+      run.ensureRunning();
       if (check.kind === "state" && sameState(ready.state, check.state)) {
         outcomes[index].outcome = "satisfied";
         outcomes[index].detail = "Already in the recorded state.";
@@ -499,6 +513,11 @@ export async function replay(
         (error instanceof Error ? error.message : "The run was interrupted.");
     const failed = outcomes[result.verifiedSteps];
     if (failed) {
+      if (!failed.screenshot && tab && !signal.aborted && !interruption)
+        failed.screenshot = await runScreenshot(tab, {
+          privateText: steps.some((s) => s.action === "fill" && s.input?.example === undefined),
+          origin: steps[result.verifiedSteps].before.origin,
+        });
       failed.outcome = "stopped";
       failed.detail = result.reason;
     }
