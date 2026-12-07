@@ -1,11 +1,14 @@
-import type {
-  Observation,
-  Step,
-  State,
-  Verification,
-  Landmark,
-  Navigation,
-  Target,
+import {
+  inputName,
+  type Landmark,
+  type Navigation,
+  type Observation,
+  type Segment,
+  type State,
+  type Step,
+  type Target,
+  type Values,
+  type Verification,
 } from "../shared";
 import { targetKey, variants } from "./evidence";
 
@@ -127,39 +130,65 @@ export function inferStep(
   )
     return { kind: "available", target: next };
 }
-export function destination(
+// The recording never showed how this site writes spaces in a path, so an
+// input with spaces cannot be compared against that path segment.
+const unseparated = (segment: Segment, values: Values) =>
+  "input" in segment &&
+  !segment.separator &&
+  /\s/.test(values[segment.input]?.trim() ?? "");
+export const skipsSpacedSegment = (check: Navigation, values: Values) =>
+  check.segments.some((segment) => unseparated(segment, values));
+
+// Explains why the page after the action is not the recorded destination;
+// returns "" when it is.
+export function destinationMismatch(
   check: Navigation,
   before: Observation,
   after: Observation,
-  values: Record<string, string>,
-) {
+  values: Values,
+  steps: Step[],
+): string {
   const route = after.route;
+  const typed = (input: number) => variants(values[input] ?? "");
+  const named = (input: number) => inputName(steps[input], input);
+  if (!route) return "The page did not finish loading.";
   if (
-    !route ||
-    (route.document === before.route?.document &&
-      route.location === before.route?.location) ||
-    after.origin !== check.origin ||
-    route.parts.length !== check.segments.length
+    route.document === before.route?.document &&
+    route.location === before.route?.location
   )
-    return false;
-  if (
-    !check.roles.every((role) => after.landmarks.some((x) => x.role === role))
-  )
-    return false;
-  const linked = (input: number) => variants(values[input] ?? "");
-  if (!check.query.every((x) => route.query[x.key] === linked(x.input)[" "]))
-    return false;
-  if (!check.text.every((x) => route[x.source].includes(linked(x.input)[" "])))
-    return false;
-  return check.segments.every((segment, i) => {
+    return "The page did not navigate.";
+  if (after.origin !== check.origin)
+    return "The page navigated to a different site.";
+  if (route.parts.length !== check.segments.length)
+    return "The page path has a different shape from the recorded route.";
+  const missing = check.roles.find(
+    (role) => !after.landmarks.some((x) => x.role === role),
+  );
+  if (missing) return `The page has no ${missing} landmark.`;
+  const query = check.query.find(
+    (x) => route.query[x.key] !== typed(x.input)[" "],
+  );
+  if (query) return `The page address does not contain ${named(query.input)}.`;
+  const text = check.text.find(
+    (x) => !route[x.source].includes(typed(x.input)[" "]),
+  );
+  if (text) {
+    const where = text.source === "headings" ? "heading" : "title";
+    return `The page ${where} does not contain ${named(text.input)}.`;
+  }
+  const linkedElsewhere = (input: number) =>
+    check.text.some((x) => x.input === input) ||
+    check.query.some((x) => x.input === input);
+  const differs = check.segments.findIndex((segment, i) => {
     const part = route.parts[i];
-    if ("literal" in segment) return part.digest === segment.literal;
-    if ("format" in segment) return part.format === segment.format;
-    if (!segment.separator && /\s/.test(values[segment.input]?.trim()))
-      return (
-        check.text.some((x) => x.input === segment.input) ||
-        check.query.some((x) => x.input === segment.input)
-      );
-    return part.folded === linked(segment.input)[segment.separator || " "];
+    if ("literal" in segment) return part.digest !== segment.literal;
+    if ("format" in segment) return part.format !== segment.format;
+    if (unseparated(segment, values)) return !linkedElsewhere(segment.input);
+    return part.folded !== typed(segment.input)[segment.separator || " "];
   });
+  if (differs < 0) return "";
+  const segment = check.segments[differs];
+  return "input" in segment
+    ? `The page path does not contain ${named(segment.input)}.`
+    : `The page path differs from the recorded route at part ${differs}.`;
 }

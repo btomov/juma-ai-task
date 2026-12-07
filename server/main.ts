@@ -113,7 +113,8 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
         socket.send(JSON.stringify({ type: "cancel", key }));
       finish({ error: "Run cancelled." });
     };
-    const timer = setTimeout(cancel, 40000);
+    // Longer than the runner's own deadlines, which end a stuck run with a reason first.
+    const timer = setTimeout(cancel, 300000);
     extra.signal.addEventListener("abort", cancel, { once: true });
     pending.set(key, finish);
     socket.send(JSON.stringify({ type: "run", key, id: req.params.name }));

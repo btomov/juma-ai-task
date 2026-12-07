@@ -1,12 +1,12 @@
 import {
-  stepsOf,
+  isTask,
   manualStepDelay,
   stepDelaysMs,
   summary,
   verification,
   type Draft,
-  type Saved,
   type Result,
+  type Task,
 } from "../shared";
 const el = (id: string) => document.getElementById(id)!;
 el("version").textContent = "v" + chrome.runtime.getManifest().version;
@@ -43,7 +43,7 @@ async function render() {
   ]);
   pace.value = String(manualStepDelay(saved.stepDelayMs));
   pace.disabled = !!running;
-  const recordings = (saved.recordings ?? []) as Saved[];
+  const recordings = ((saved.recordings ?? []) as unknown[]).filter(isTask);
   const lastRun = saved.lastRun as Result | undefined;
   const d = draft as Draft | undefined;
   el("setup").hidden = !!d;
@@ -69,7 +69,7 @@ async function render() {
       const title = document.createElement("strong");
       title.textContent = summary(s);
       const note = document.createElement("div");
-      note.textContent = verification(s);
+      note.textContent = verification(s, steps);
       item.append(title, note);
       if (s.input?.example !== undefined) {
         const label = document.createElement("label");
@@ -87,7 +87,7 @@ async function render() {
   el("library").replaceChildren();
   if (!recordings.length)
     el("library").textContent = "Saved recordings will appear here.";
-  for (const rec of recordings as Saved[]) {
+  for (const rec of recordings as Task[]) {
     const row = document.createElement("div");
     row.className = "row";
     const label = document.createElement("span");
@@ -97,7 +97,7 @@ async function render() {
     run.className = "secondary";
     run.disabled = !!d || !!running;
     run.onclick = () => {
-      const fields = stepsOf(rec)
+      const fields = rec.steps
         .map((s, i) => ({ s, i }))
         .filter(({ s }) => s.action === "fill");
       if (!fields.length) return act("run", { id: rec.id });
@@ -123,7 +123,16 @@ async function render() {
         void act("run", { id: rec.id, values });
       };
     };
-    row.append(label, run);
+    const remove = document.createElement("button");
+    remove.textContent = "Delete";
+    remove.className = "secondary";
+    remove.disabled = run.disabled;
+    remove.setAttribute("aria-label", "Delete " + rec.name);
+    remove.onclick = () => {
+      if (confirm("Delete “" + rec.name + "”? Agents will no longer see this tool."))
+        void act("delete", { id: rec.id });
+    };
+    row.append(label, run, remove);
     el("library").append(row);
   }
   el("activity").hidden = !running && !lastRun;

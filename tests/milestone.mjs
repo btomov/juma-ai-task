@@ -102,7 +102,7 @@ try {
     if (disabled)
       assert.match(
         result.reason,
-        /click reached Reveal, but Revealed did not appear within 10 seconds/,
+        /click reached “Reveal”, but “Revealed” did not appear within 10 seconds/,
       );
     console.log(JSON.stringify(result));
   }

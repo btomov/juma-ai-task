@@ -120,6 +120,7 @@ p {
   padding: 10px 0;
 }
 .row span {
+  flex: 1;
   overflow-wrap: anywhere;
 }
 #discard {

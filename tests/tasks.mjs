@@ -5,71 +5,129 @@ import { fixture } from "./fixture.mjs";
 
 const server = fixture();
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const base = "http://127.0.0.1:" + server.address().port;
 const dir = path.resolve("dist/extension");
 let browser;
 try {
   browser = await chromium.launchPersistentContext("", {
     channel: "chromium",
+    headless: !process.argv.includes("--headed"),
     args: ["--load-extension=" + dir, "--disable-extensions-except=" + dir],
   });
   const worker =
-    browser.serviceWorkers()[0] ??
-    (await browser.waitForEvent("serviceworker"));
+    browser.serviceWorkers()[0] ?? (await browser.waitForEvent("serviceworker"));
+  const lastRun = () =>
+    worker.evaluate(async () => (await chrome.storage.local.get("lastRun")).lastRun);
   const page = await browser.newPage();
-  const url = "http://127.0.0.1:" + server.address().port + "/books";
-  await page.goto(url);
+  await page.goto(base + "/books");
+  await page.evaluate(() => (localStorage.bookFixture = "swap"));
+  await page.reload();
   const panel = await browser.newPage();
   await panel.goto(new URL("panel.html", worker.url()).href);
+
+  async function run(name, mode, key, value) {
+    await page.evaluate(([k, m]) => (localStorage[k] = m), [key, mode]);
+    const row = panel.locator(".row", { hasText: name });
+    const opened = browser.waitForEvent("page");
+    await row.getByRole("button", { name: "Run", exact: true }).click();
+    if (value !== undefined) {
+      await panel.locator("#inputs input").first().fill(value);
+      await panel.getByRole("button", { name: "Run task" }).click();
+    }
+    const tab = await opened;
+    await panel
+      .locator("#status")
+      .filter({ hasText: /^(PASSED|STOPPED)/ })
+      .waitFor({ timeout: 60000 });
+    const result = await lastRun();
+    console.log(name, mode || "plain", "→", result.outcome, "·", result.reason);
+    return { result, tab };
+  }
+
+  // 1. Book search: the title field is replaced mid-typing (as on Wikipedia),
+  // and replay types punctuation that used to arrive as arrow and delete keys.
   await panel.getByRole("button", { name: "Start recording" }).click();
-  await page.getByLabel("Book title").fill("Solar System");
+  const title = page.getByLabel("Book title");
+  await title.click();
+  await title.pressSequentially("Solar System", { delay: 30 });
   await page.getByLabel("Format").focus();
   await page.keyboard.press("p");
   await page.getByLabel("In stock").check();
   await page.getByRole("button", { name: "Search" }).click();
-  await page
-    .getByRole("heading", { name: "Results for Solar System" })
-    .waitFor();
-  // Wait for recording to be re-armed in the new document, as a user would
-  // before performing the next visible action.
-  await page.getByRole("button", { name: "Details" }).click({ delay: 180 });
+  await page.getByRole("heading", { name: "Results for Solar System" }).waitFor();
+  // Recording is armed at document_start, so no wait is needed here.
+  await page.getByRole("button", { name: "Details" }).click();
   await panel.getByRole("button", { name: "Review recording" }).click();
   await panel.getByLabel("Recording name").fill("Find a book");
   await panel.getByRole("button", { name: "Save recording" }).click();
   await panel.getByText("Find a book", { exact: true }).waitFor();
-  const records = await worker.evaluate(
+  const [book] = await worker.evaluate(
     async () => (await chrome.storage.local.get("recordings")).recordings,
   );
-  assert.equal(records[0].steps.length, 5);
-  assert.ok(!JSON.stringify(records).includes("Solar System"));
-  for (const mode of ["redraw", "ambiguous", "unverified"]) {
-    await page.evaluate((m) => (localStorage.bookFixture = m), mode);
-    await panel.getByRole("button", { name: "Run", exact: true }).click();
-    await panel.getByLabel("Book title").fill("Milky Way");
-    const opened = browser.waitForEvent("page");
-    await panel.getByRole("button", { name: "Run task" }).click();
-    const run = await opened;
-    const passed = mode === "redraw";
-    await panel
-      .locator("#status")
-      .filter({ hasText: passed ? /^PASSED/ : /^STOPPED/ })
-      .waitFor({ timeout: 30000 });
-    const result = await worker.evaluate(
-      async () => (await chrome.storage.local.get("lastRun")).lastRun,
-    );
-    assert.equal(result.verifiedSteps, passed ? 5 : 3);
-    if (passed) {
-      assert.equal(new URL(run.url()).searchParams.get("q"), "Milky Way");
-      assert.equal(new URL(run.url()).searchParams.get("format"), "Paperback");
-      await run.getByText("Available", { exact: true }).waitFor();
-    } else {
-      assert.equal(result.steps.at(-1).outcome, "pending");
-      assert.match(
-        result.reason,
-        mode === "ambiguous" ? /ambiguous/i : /verification timed out/i,
-      );
-    }
-    await run.close();
-    console.log(mode, result.outcome, result.reason);
+  assert.equal(book.steps.length, 5, "one fill step despite the replaced field");
+  assert.equal(book.steps[0].target.label, "Book title");
+  assert.ok(!JSON.stringify(book).includes("Solar System"));
+
+  const punctuation = "Ender's Game: Dr. Who (2nd ed.) & 100%";
+  await page.goto(base + "/books");
+  {
+    const { result, tab } = await run("Find a book", "swap,redraw", "bookFixture", punctuation);
+    assert.equal(result.outcome, "passed");
+    assert.equal(result.verifiedSteps, 5);
+    const query = new URL(tab.url()).searchParams;
+    assert.equal(query.get("q"), punctuation);
+    assert.equal(query.get("format"), "Paperback");
+    await tab.getByText("Available", { exact: true }).waitFor();
+    await tab.close();
+  }
+  for (const [mode, reason] of [
+    ["ambiguous", /ambiguous target: 2 controls match “Search”/i],
+    ["unverified", /the page did not navigate/i],
+  ]) {
+    const { result, tab } = await run("Find a book", mode, "bookFixture", "Milky Way");
+    assert.equal(result.verifiedSteps, 3);
+    assert.equal(result.steps.at(-1).outcome, "pending");
+    assert.match(result.reason, reason);
+    await tab.close();
+  }
+
+  // 2. Shop: a stray click, a styled checkbox, a card chosen among identical
+  // buttons below a fixed cookie bar, and an alert that names the product.
+  panel.once("dialog", (d) => d.accept());
+  await panel
+    .locator(".row", { hasText: "Find a book" })
+    .getByRole("button", { name: "Delete" })
+    .click();
+  await panel.getByText("Saved recordings will appear here.").waitFor();
+  await page.goto(base + "/shop");
+  await panel.reload();
+  await panel.getByRole("button", { name: "Start recording" }).click();
+  await page.locator("#intro").click();
+  await page.getByText("Gift wrap").click();
+  await page
+    .locator(".cards > div", { hasText: "The Hobbit" })
+    .getByRole("button", { name: "Add to cart" })
+    .click();
+  await page.getByRole("alert").waitFor();
+  await panel.getByRole("button", { name: "Review recording" }).click();
+  const checks = await panel.locator("#check li").allInnerTexts();
+  assert.equal(checks.length, 2, "the stray click is ignored: " + checks.join(" | "));
+  assert.match(checks[1], /Added The Hobbit to cart/);
+  await panel.getByLabel("Recording name").fill("Gift a book");
+  await panel.getByRole("button", { name: "Save recording" }).click();
+  await panel.getByText("Gift a book", { exact: true }).waitFor();
+
+  for (const [mode, outcome, steps] of [
+    ["", "passed", ["passed", "passed"]],
+    ["reorder", "passed", ["satisfied", "passed"]],
+    ["missing", "stopped", ["passed", "stopped"]],
+  ]) {
+    const { result, tab } = await run("Gift a book", mode, "shopFixture");
+    assert.equal(result.outcome, outcome);
+    assert.deepEqual(result.steps.map((s) => s.outcome), steps);
+    if (mode === "missing")
+      assert.match(result.reason, /could not find “Add to cart”/i);
+    await tab.close();
   }
 } finally {
   await browser?.close();
