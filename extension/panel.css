@@ -25,6 +25,12 @@ header {
   padding-bottom: 24px;
   border-bottom: 1px solid #c9cfc5;
 }
+#version {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: normal;
+}
 .mark {
   background: #154f40;
   color: #eff8cc;
@@ -128,4 +134,26 @@ input:focus-visible,
 select:focus-visible {
   outline: 3px solid #6487bd;
   outline-offset: 2px;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-weight: 400;
+  margin: 4px 0 16px;
+}
+.choice input {
+  width: auto;
+  margin: 3px 0;
+  accent-color: #1a5443;
+}
+#check {
+  padding-left: 26px;
+}
+#check li {
+  margin: 10px 0;
+}
+#parameters {
+  margin-top: 16px;
 }

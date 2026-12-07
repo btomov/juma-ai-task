@@ -1,15 +1,40 @@
-import type { Click, Observation, State, Target } from "../shared";
+import type { Observation, State, Target, Step } from "../shared";
 
-import { sha256 } from "@noble/hashes/sha256";
-import { bytesToHex } from "@noble/hashes/utils";
+import {
+  digest,
+  normalized,
+  sensitiveValue,
+  targetKey,
+  variants,
+  words,
+} from "./evidence";
 
+const fields =
+  "textarea,input:not([type]),input[type=text],input[type=search],input[type=url],input[type=email],input[type=tel],input[type=number],[contenteditable=true]";
 const controls =
-  "button,a[href],input[type=button],input[type=submit],input[type=checkbox],input[type=radio],[role=button],[role=link],[role=checkbox],[role=switch],summary";
+  "button,a[href],select,input[type=button],input[type=submit],input[type=checkbox],input[type=radio],[role=button],[role=link],[role=checkbox],[role=switch],[role=tab],summary," +
+  fields;
 const landmarks =
   "main,nav,form,aside,dialog,h1,h2,h3,h4,h5,h6,[role=heading],[role=status],[role=alert],[role=dialog],[role=main],[role=region],[role=navigation]";
-const encoder = new TextEncoder();
-function digest(text: string) {
-  return text ? bytesToHex(sha256(encoder.encode(text))) : "";
+const documentId = crypto.randomUUID();
+function sensitive(el: Element) {
+  return (
+    el.matches("input[type=password],input[type=file]") ||
+    /password|passcode|secret|token|otp|api.?key|cvv|one-time-code|cc-|credit.?card/i.test(
+      [
+        el.id,
+        el.getAttribute("name"),
+        el.getAttribute("autocomplete"),
+        name(el),
+      ].join(" "),
+    )
+  );
+}
+function valueOf(el: Element) {
+  if (sensitive(el)) throw Error("Sensitive control.");
+  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+    ? el.value
+    : (el as HTMLElement).innerText;
 }
 function all(
   selector: string,
@@ -22,6 +47,7 @@ function all(
   return found;
 }
 function safeLabel(text: string) {
+  if (sensitiveValue(text)) return "";
   return /^[\p{L}][\p{L} .!?'-]{0,60}$/u.test(text) &&
     !/token|secret|password|credential/i.test(text)
     ? text
@@ -52,6 +78,7 @@ function role(el: Element): string {
   ];
   if (explicit && roles.includes(explicit)) return explicit;
   if (/^H[1-6]$/.test(el.tagName)) return "heading";
+  if (el.matches(fields)) return "textbox";
   if (el instanceof HTMLInputElement)
     return ["checkbox", "radio"].includes(el.type) ? el.type : "button";
   return (
@@ -69,10 +96,16 @@ function name(el: Element) {
   const refs = el
     .getAttribute("aria-labelledby")
     ?.split(/\s+/)
-    .map((id) => document.getElementById(id)?.textContent)
+    .map(
+      (id) =>
+        (el.getRootNode() as Document | ShadowRoot).getElementById(id)
+          ?.textContent,
+    )
     .join(" ");
   const label =
-    el instanceof HTMLInputElement
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLSelectElement ||
+    el instanceof HTMLTextAreaElement
       ? Array.from(el.labels ?? [], (l) => l.textContent).join(" ")
       : "";
   const own = ["button", "link", "heading", "alert", "status"].includes(
@@ -80,15 +113,30 @@ function name(el: Element) {
   )
     ? el.textContent
     : "";
-  return (refs || el.getAttribute("aria-label") || label || own || "")
+  return (
+    refs ||
+    el.getAttribute("aria-label") ||
+    label ||
+    el.getAttribute("placeholder") ||
+    el.getAttribute("name") ||
+    own ||
+    ""
+  )
     .trim()
     .replace(/\s+/g, " ");
 }
 function state(el?: Element): State | null {
   if (!el) return null;
+  if (el instanceof HTMLSelectElement)
+    return { property: "selected option", value: digest(el.value) };
   if (el instanceof HTMLInputElement && ["radio", "checkbox"].includes(el.type))
     return { property: "checked", value: String(el.checked) };
-  for (const property of ["aria-checked", "aria-expanded", "aria-pressed"]) {
+  for (const property of [
+    "aria-selected",
+    "aria-checked",
+    "aria-expanded",
+    "aria-pressed",
+  ]) {
     const value = el.getAttribute(property);
     if (value === "true" || value === "false") return { property, value };
   }
@@ -96,13 +144,20 @@ function state(el?: Element): State | null {
 }
 function identify(el: Element): Target {
   const container = el.parentElement?.closest(
-    "form,nav,dialog,section,main,[role=dialog],[role=region]",
+    "li,tr,article,[role=row],fieldset,form,nav,dialog,section,main,[role=dialog],[role=region]",
   );
   const evidence = [
     name(el),
-    el.id,
+    /(?:^:|\d{4,}|[0-9a-f]{8}-|^react-|^radix-)/i.test(el.id) ? "" : el.id,
     el.getAttribute("data-testid") ?? "",
-    container ? name(container) : "",
+    container
+      ? name(container) ||
+        (container.matches("li,tr,article,[role=row],fieldset") &&
+          container
+            .querySelector("legend,h1,h2,h3,h4,th,td")
+            ?.textContent?.trim()) ||
+        ""
+      : "",
   ];
   const [label, id, testId, scope] = evidence.map(digest);
   return {
@@ -114,7 +169,7 @@ function identify(el: Element): Target {
     scope,
   };
 }
-function snapshot(): Observation {
+function snapshot(hideText = false): Observation {
   const origin = location.origin;
   const path = location.pathname;
   const items = all(landmarks)
@@ -126,10 +181,63 @@ function snapshot(): Observation {
   return {
     origin,
     pathDigest: digest(path),
+    route: {
+      parts: path.split("/").map((part) => {
+        let decoded = part;
+        try {
+          decoded = decodeURIComponent(part);
+        } catch {}
+        const format = /^\d+$/.test(decoded)
+          ? "integer"
+          : /^[a-f0-9]{8}-[a-f0-9-]{27}$/i.test(decoded)
+            ? "uuid"
+            : /^[a-f0-9]{16,}$/i.test(decoded)
+              ? "hash"
+              : "";
+        return {
+          digest: digest(decoded),
+          folded: digest(normalized(decoded)),
+          format,
+        };
+      }),
+      query: Object.fromEntries(
+        Array.from(new URLSearchParams(location.search), ([key, value]) => [
+          digest(key),
+          digest(normalized(value)),
+        ]),
+      ),
+      location: digest(location.href),
+      document: documentId,
+      headings: all("h1,[role=heading][aria-level='1']")
+        .filter(visible)
+        .flatMap((el) => words(el.textContent ?? "")),
+      titles: words(document.title),
+    },
+    regions: all("ul,ol,table,[role=list],[role=table]")
+      .filter(visible)
+      .map((el) => {
+        const kind = el.matches("table,[role=table]") ? "Table" : "List";
+        const items = Array.from(
+          el.querySelectorAll(
+            kind === "Table" ? "tr,[role=row]" : "li,[role=listitem]",
+          ),
+        )
+          .filter(visible)
+          .map((item) => digest(item.textContent?.trim() ?? ""));
+        return { id: digest([kind, el.id, name(el)].join("|")), kind, items };
+      }),
+    invalid: all("[aria-invalid=true]")
+      .filter(visible)
+      .map((el) => targetKey(identify(el))),
+    controls: all(controls)
+      .filter(
+        (el) => visible(el) && !el.matches(":disabled,[aria-disabled=true]"),
+      )
+      .map((el) => targetKey(identify(el))),
     landmarks: items.map((item) => ({
       role: item.role,
       identity: digest(item.identity),
-      label: safeLabel(item.identity),
+      label: hideText ? "" : safeLabel(item.identity),
     })),
   };
 }
@@ -202,18 +310,145 @@ function install() {
       true,
     );
   }
+  let pending: Promise<unknown> = Promise.resolve();
+  function send(message: object) {
+    pending = chrome.runtime.sendMessage(message).catch(() => {});
+  }
+  let share = false;
+  let hasInputs = false;
+  let editing: Element | undefined;
+  let previous: Element | undefined;
+  let implicitSubmit = false;
   let down: { el: Element; initial: State | null } | undefined;
   const control = (e: Event) =>
     e
       .composedPath()
-      .find((node) => node instanceof Element && node.matches(controls)) as
-      Element | undefined;
+      .find(
+        (n) =>
+          n instanceof Element &&
+          n.matches(controls + ",input[type=password],input[type=file]"),
+      ) as Element | undefined;
+  function fail(reason: string) {
+    armed = false;
+    editing = undefined;
+    send({ type: "unsupported", reason });
+  }
+  function capture(
+    el: Element,
+    action: Step["action"],
+    extra: Partial<Step> = {},
+  ) {
+    const target = identify(el);
+    if (hasInputs && !share && !el.matches(fields + ",select"))
+      target.label = "";
+    const step: Step = {
+      target,
+      action,
+      before: snapshot(hasInputs && !share),
+      initial: down?.el === el ? down.initial : state(el),
+      ...extra,
+    };
+    send({
+      type: "captured",
+      step,
+      previousState: previous?.isConnected ? state(previous) : null,
+    });
+    previous = el;
+  }
+  function flush() {
+    const el = editing;
+    editing = undefined;
+    if (!armed || !el) return;
+    const value = valueOf(el);
+    if (sensitiveValue(value)) {
+      fail(
+        "Sensitive value encountered. Start a new recording without credentials.",
+      );
+      return;
+    }
+    hasInputs = true;
+    capture(el, "fill", {
+      input: {
+        variants: variants(value),
+        ...(share ? { example: value } : {}),
+      },
+      check: { kind: "value" },
+    });
+  }
+  window.addEventListener(
+    "input",
+    (e) => {
+      if (!armed || !e.isTrusted) return;
+      const el = control(e);
+      if (!el) return;
+      if (sensitive(el)) {
+        fail("Sign in before recording. This step was not recorded.");
+        return;
+      }
+      if (el.matches(fields)) {
+        if (editing && editing !== el) flush();
+        editing = el;
+      }
+    },
+    true,
+  );
+  window.addEventListener("focusout", () => flush(), true);
+  window.addEventListener("pagehide", () => flush(), true);
   window.addEventListener(
     "pointerdown",
     (e) => {
       if (!armed || !e.isTrusted) return;
-      const el = control(e);
+      let el = control(e);
+      const label = e
+        .composedPath()
+        .find((n) => n instanceof HTMLLabelElement) as
+        HTMLLabelElement | undefined;
+      el ??= label?.control ?? undefined;
+      if (el && sensitive(el)) {
+        fail("Sign in before recording. This step was not recorded.");
+        return;
+      }
+      if (editing && editing !== el) flush();
       down = el ? { el, initial: state(el) } : undefined;
+    },
+    true,
+  );
+  window.addEventListener(
+    "change",
+    (e) => {
+      if (!armed || !e.isTrusted) return;
+      const el = control(e);
+      if (el instanceof HTMLSelectElement) {
+        if (el.multiple) {
+          fail("Multiple selection is unsupported.");
+          return;
+        }
+        capture(el, "select", {
+          option: digest(el.value),
+          check: { kind: "state", state: state(el)! },
+        });
+      }
+    },
+    true,
+  );
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (!armed || !e.isTrusted || e.key !== "Enter" || e.isComposing) return;
+      const el = control(e);
+      if (
+        el?.matches(fields) &&
+        !el.matches("textarea,[contenteditable=true]")
+      ) {
+        flush();
+        if (armed) {
+          implicitSubmit = true;
+          capture(el, "enter");
+          setTimeout(() => {
+            implicitSubmit = false;
+          }, 0);
+        }
+      }
     },
     true,
   );
@@ -221,23 +456,61 @@ function install() {
     "click",
     (e) => {
       if (!armed || !e.isTrusted) return;
-      armed = false;
       const el = control(e);
-      if (!el || e.button !== 0 || !down || down.el !== el) {
-        void chrome.runtime.sendMessage({ type: "unsupported" });
+      if (
+        !el &&
+        e.composedPath().some((n) => n instanceof HTMLLabelElement && n.control)
+      )
+        return;
+      if (
+        el?.matches(fields + ",select") ||
+        (!e.detail &&
+          el?.matches("button,input[type=submit]") &&
+          implicitSubmit)
+      )
+        return;
+      if (!el || e.button !== 0 || el.closest('a[target="_blank"]')) {
+        fail("Unsupported click or new-tab navigation.");
         return;
       }
-      const initial = down.initial;
-      const click: Click = {
-        target: identify(el),
-        before: snapshot(),
-        initial,
-      };
-      void chrome.runtime.sendMessage({ type: "captured", click });
+      flush();
+      if (armed) capture(el, "click");
     },
     true,
   );
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+    if (msg.type === "flush") {
+      flush();
+      armed = false;
+      pending.then(() => reply(true));
+      return true;
+    }
+    if (msg.type === "field") {
+      const items = matches(msg.target);
+      const el = items.length === 1 ? items[0] : undefined;
+      if (!el || sensitive(el)) {
+        reply({});
+        return;
+      }
+      if (msg.focus) (el as HTMLElement).focus();
+      const focused =
+        (el.getRootNode() as Document | ShadowRoot).activeElement === el;
+      if (el instanceof HTMLSelectElement) {
+        const opts = Array.from(el.options).filter(
+          (o) => digest(o.value) === msg.option && !o.disabled,
+        );
+        reply({
+          focused,
+          option: opts.length === 1 ? opts[0].text : undefined,
+        });
+        return;
+      }
+      reply({
+        focused,
+        matches: el.matches(fields) && digest(valueOf(el)) === msg.expected,
+      });
+      return;
+    }
     if (msg.type === "progress") {
       overlay?.remove();
       overlay = document.createElement("div");
@@ -283,7 +556,11 @@ function install() {
       return;
     }
     if (msg.type === "arm") {
+      previous = undefined;
+      editing = undefined;
       armed = true;
+      share = !!msg.share;
+      hasInputs = !!msg.hasInputs;
       down = undefined;
       reply(true);
       return;
@@ -295,7 +572,7 @@ function install() {
     }
     const task =
       msg.type === "snapshot"
-        ? snapshot()
+        ? snapshot(hasInputs && !share)
         : msg.type === "probe"
           ? probe(msg.target, msg.point)
           : null;
@@ -308,4 +585,5 @@ const world = globalThis as typeof globalThis & { showMeOnceReady?: boolean };
 if (!world.showMeOnceReady) {
   world.showMeOnceReady = true;
   install();
+  void chrome.runtime.sendMessage({ type: "documentReady" }).catch(() => {});
 }

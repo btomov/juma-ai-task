@@ -45,7 +45,7 @@ try {
   await page.getByRole("button", { name: "Reveal" }).click();
   await page.getByRole("status").waitFor();
   await panel.bringToFront();
-  await panel.getByRole("button", { name: "Review click" }).click();
+  await panel.getByRole("button", { name: "Review recording" }).click();
   await panel.getByText("Revealed becomes visible", { exact: true }).waitFor();
   await panel.getByLabel("Recording name").fill("Reveal result");
   await panel.getByRole("button", { name: "Save recording" }).click();

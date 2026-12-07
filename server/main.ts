@@ -15,7 +15,7 @@ const extensionId = createHash("sha256")
   .slice(0, 32)
   .replace(/[0-9a-f]/g, (c) => String.fromCharCode(97 + parseInt(c, 16)));
 const server = new Server(
-  { name: "show-me-once", version: "0.1.0" },
+  { name: "show-me-once", version: manifest.version },
   { capabilities: { tools: { listChanged: true } } },
 );
 const bridge = new WebSocketServer({

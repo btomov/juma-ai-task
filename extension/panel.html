@@ -10,22 +10,26 @@
     <main>
       <header>
         <span class="mark" aria-hidden="true">◉</span> Show Me Once
+        <small id="version"></small>
       </header>
       <section>
-        <h1>Record a click.</h1>
+        <h1>Record a task.</h1>
         <div id="setup">
           <label for="tabs">Browser tab</label
           ><select id="tabs"></select
+          ><label class="choice"
+            ><input id="share" type="checkbox" /> Include typed values in saved
+            recordings and exports</label
           ><button id="record">Start recording</button>
         </div>
         <div id="capture" hidden>
           <p id="instruction" role="status"></p>
-          <button id="review">Review click</button>
+          <button id="review">Review recording</button>
           <div id="details" hidden>
             <label for="name">Recording name</label
-            ><input id="name" maxlength="60" placeholder="Name this action" />
+            ><input id="name" maxlength="60" placeholder="Name this task" />
             <h3>Verification</h3>
-            <p id="check"></p>
+            <ol id="check"></ol>
             <button id="save">Save recording</button>
           </div>
           <button class="secondary" id="discard">Discard</button>
@@ -34,11 +38,22 @@
       </section>
       <section>
         <h2>Library</h2>
+        <label for="step-delay">Pause between steps</label>
+        <select id="step-delay"></select>
         <div id="library"></div>
+        <form id="parameters" hidden>
+          <h3 id="task-name"></h3>
+          <div id="inputs"></div>
+          <button>Run task</button>
+          <button type="button" class="secondary" id="cancel-inputs">
+            Cancel
+          </button>
+        </form>
       </section>
       <section id="activity" hidden>
         <h2>Run activity</h2>
         <p id="status" role="status"></p>
+        <ol id="outcomes"></ol>
         <button id="stop" class="secondary" hidden>Stop run</button>
       </section>
     </main>
