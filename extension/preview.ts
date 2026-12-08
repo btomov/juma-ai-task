@@ -1,6 +1,11 @@
+import { markTarget } from "../screenshot-view";
 import type { Screenshot } from "../shared";
 
-export function preview(shot?: Screenshot) {
+export function preview(
+  shot: Screenshot | undefined,
+  runId: string,
+  index: number,
+) {
   const view = document.createElement("details");
   const caption = document.createElement("summary");
   caption.textContent =
@@ -24,23 +29,21 @@ export function preview(shot?: Screenshot) {
       view.append(document.createTextNode("The stored image is unavailable."));
       return;
     }
-    const frame = document.createElement("div");
+    const frame = document.createElement("a");
     frame.className = "step-image";
+    frame.href =
+      "screenshot.html?" +
+      new URLSearchParams({ run: runId, step: String(index) });
+    frame.target = "_blank";
+    frame.rel = "noopener";
     const image = new Image();
     image.src = data;
-    image.alt = "Page at this step";
-    frame.append(image);
-    if (shot.target) {
-      const [x, y, w, h] = shot.target;
-      const mark = document.createElement("span");
-      Object.assign(mark.style, {
-        left: (x / shot.width) * 100 + "%",
-        top: (y / shot.height) * 100 + "%",
-        width: (w / shot.width) * 100 + "%",
-        height: (h / shot.height) * 100 + "%",
-      });
-      frame.append(mark);
-    }
+    image.alt = "";
+    const mark = document.createElement("span");
+    markTarget(mark, shot);
+    const caption = document.createElement("b");
+    caption.textContent = "Expand screenshot ↗";
+    frame.append(image, mark, caption);
     view.append(frame);
   };
   return view;

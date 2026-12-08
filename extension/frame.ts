@@ -1,6 +1,6 @@
 import type { Box, Target } from "../shared";
 import { matches, proxyLabel, visible } from "./dom";
-import { credentialValue } from "./evidence";
+import { credentialValue, normalized } from "./evidence";
 
 export interface FrameLayout {
   documentId: string;
@@ -12,6 +12,8 @@ export interface FrameLayout {
   target?: Box;
 }
 
+export type FrameMeasurement = FrameLayout | { reason: string };
+
 const documentId = crypto.randomUUID();
 const box = (r: DOMRect): Box => [r.x, r.y, r.width, r.height];
 const inView = (r: DOMRect) =>
@@ -22,22 +24,28 @@ const inView = (r: DOMRect) =>
   r.left < innerWidth &&
   r.top < innerHeight;
 
-// Check only rendered text. Adjacent spans can hold separate pieces of a key.
-function visibleCredential(root: Document | ShadowRoot) {
+// Ranges use DOM text offsets. Joining the rendered nodes lets a single value
+// span several styled elements without returning any page text to the worker.
+function inspectText(
+  root: Document | ShadowRoot,
+  patterns: RegExp[],
+  masks: Box[],
+) {
   if (
+    !patterns.length &&
     !/PRIVATE KEY|sk[-_]|gh[pousr]_|AKIA|eyJ/.test(
       root.textContent ?? document.body.textContent ?? "",
     )
   )
-    return false;
+    return true;
+
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
-  const text: string[] = [];
+  const spans: { node: Node; start: number; end: number }[] = [];
+  let text = "";
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (
-      !node.textContent?.trim() ||
-      node.parentElement?.closest("script,style,noscript,template")
-    )
+    const value = node.textContent;
+    if (!value || node.parentElement?.closest("script,style,noscript,template"))
       continue;
     if (
       node.parentElement &&
@@ -45,48 +53,104 @@ function visibleCredential(root: Document | ShadowRoot) {
     )
       continue;
     range.selectNodeContents(node);
-    if (Array.from(range.getClientRects()).some(inView))
-      text.push(node.textContent);
+    if (!Array.from(range.getClientRects()).some(inView)) continue;
+    if (credentialValue(value)) return false;
+    const start = text.length;
+    text += value;
+    spans.push({ node, start, end: text.length });
   }
-  return text.some(credentialValue) || credentialValue(text.join(""));
+  if (credentialValue(text)) return false;
+  for (const pattern of patterns) {
+    let first = 0;
+    for (const match of text.matchAll(pattern)) {
+      const start = match.index!;
+      const end = start + match[0].length;
+      while (spans[first].end <= start) first++;
+      for (let i = first; i < spans.length && spans[i].start < end; i++) {
+        const span = spans[i];
+        range.setStart(span.node, Math.max(0, start - span.start));
+        range.setEnd(span.node, Math.min(end, span.end) - span.start);
+        masks.push(
+          ...Array.from(range.getClientRects()).filter(inView).map(box),
+        );
+      }
+    }
+  }
+  return true;
+}
+
+const textEntry =
+  "input:not([type=checkbox i],[type=radio i],[type=button i],[type=submit i],[type=reset i],[type=image i],[type=range i],[type=color i])," +
+  "textarea,[contenteditable]:not([contenteditable=false])";
+
+// An empty field or one holding a run value the author chose to share reveals
+// nothing new. Anything else, such as autofill, stays covered.
+function shownValue(el: Element, shared: string[]) {
+  if (el.matches("input[type=password i]")) return false;
+  const value = normalized(
+    el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+      ? el.value
+      : (el.textContent ?? ""),
+  );
+  return !value || shared.includes(value);
 }
 
 export function measureFrame(
   target?: Target,
   overlay?: Element,
-): FrameLayout | undefined {
-  if (!document.body || visualViewport?.scale !== 1) return;
+  excludedValues: string[] = [],
+  sharedValues: string[] = [],
+): FrameMeasurement {
+  if (!document.body || visualViewport?.scale !== 1)
+    return { reason: "The page viewport could not be measured." };
   const masks: Box[] = [];
-  function inspect(root: Document | ShadowRoot): boolean {
-    if (visibleCredential(root)) return false;
+  const shared = sharedValues.map(normalized).filter(Boolean);
+  const patterns = excludedValues
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => {
+      const words = value
+        .split(/\s+/u)
+        .map((word) => word.replace(/[.*+?${}()|[\]\\]/g, "\\$&"));
+      return new RegExp(words.join("\\s*"), "gi");
+    });
+  const credentialReason =
+    "Screenshot withheld because a credential pattern is visible.";
+  function inspect(root: Document | ShadowRoot): string | undefined {
+    if (!inspectText(root, patterns, masks)) return credentialReason;
     for (const el of root.querySelectorAll("*")) {
       if (el === overlay) continue;
       const r = el.getBoundingClientRect();
+      if (inView(r) && visible(el)) {
+        for (const part of ["::before", "::after"]) {
+          const content = getComputedStyle(el, part).content;
+          if (content === "none" || content === "normal") continue;
+          if (credentialValue(content)) return credentialReason;
+          if (patterns.some((pattern) => content.search(pattern) >= 0))
+            return "Screenshot withheld because generated page text contains an excluded value that could not be masked.";
+        }
+      }
       if (
-        inView(r) &&
-        visible(el) &&
-        ["::before", "::after"].some((part) =>
-          credentialValue(getComputedStyle(el, part).content),
-        )
-      )
-        return false;
-      if (
-        el.matches(
-          "input,textarea,select,[contenteditable]:not([contenteditable=false]),iframe,frame,embed,object",
-        )
+        (patterns.length > 0 && el.matches("canvas,video")) ||
+        el.matches("iframe,frame,embed,object") ||
+        (el.matches(textEntry) && !shownValue(el, shared))
       ) {
         if (inView(r) && visible(el)) {
-          if (el.matches("input[type=password i]")) return false;
+          if (el.matches("input[type=password i]"))
+            return "Screenshot withheld because a password field is visible.";
           masks.push(box(r));
         }
       } else if (el instanceof HTMLElement) {
         const shadow = el.shadowRoot ?? chrome.dom.openOrClosedShadowRoot(el);
-        if (shadow && !inspect(shadow)) return false;
+        if (shadow) {
+          const reason = inspect(shadow);
+          if (reason) return reason;
+        }
       }
     }
-    return true;
   }
-  if (!inspect(document)) return;
+  const reason = inspect(document);
+  if (reason) return { reason };
   const found = target && matches(target);
   const hit =
     found?.length === 1 ? (proxyLabel(found[0]) ?? found[0]) : undefined;

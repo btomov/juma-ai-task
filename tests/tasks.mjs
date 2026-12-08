@@ -127,6 +127,7 @@ try {
     assert.deepEqual(missing.result.inputs, {});
     await missing.tab.close();
   }
+  let suggestionPoints;
   for (const [mode, reason] of [
     ["ambiguous", /ambiguous target: 2 controls match “Search”/i],
     ["unverified", /the page did not navigate/i],
@@ -135,6 +136,14 @@ try {
     assert.equal(result.verifiedSteps, 3);
     assert.equal(result.steps.at(-1).outcome, "pending");
     assert.match(result.reason, reason);
+    if (mode === "unverified") {
+      suggestionPoints = await tab.locator("#suggestions h3 > *").evaluateAll(nodes =>
+        nodes.map(node => {
+          const r = node.getBoundingClientRect();
+          return [r.x + r.width / 2, r.y + r.height / 2];
+        }),
+      );
+    }
     await tab.close();
   }
 
@@ -155,7 +164,20 @@ try {
   const archive = JSON.parse(await readFile(await file.path(), "utf8"));
   assert.equal(archive.recording.id, book.id, "deleting a recording must preserve its run history");
   assert.deepEqual(archive.run.inputs, {});
-  assert.ok(archive.run.steps[1].screenshot.reason.includes("excluded from saved recordings"));
+  const shot = archive.run.steps[1].screenshot;
+  assert.ok(shot.data, "an excluded search term should still allow an image");
+  const masked = await panel.evaluate(async ({ shot, points }) => {
+    const img = new Image();
+    img.src = shot.data;
+    await img.decode();
+    const ctx = new OffscreenCanvas(img.width, img.height).getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    return points.map(([x, y]) => {
+      const pixel = ctx.getImageData(x * img.width / shot.width, y * img.height / shot.height, 1, 1).data;
+      return [184, 194, 192].every((v, i) => Math.abs(pixel[i] - v) < 6);
+    });
+  }, { shot, points: suggestionPoints });
+  assert.deepEqual(masked, [false, true, true], "keep the label visible and mask both halves of the echoed input");
   assert.equal(archive.run.steps[3].outcome, "stopped");
   assert.equal(archive.run.steps[4].outcome, "pending");
   assert.ok(!JSON.stringify(archive).includes("Milky Way"));
@@ -190,6 +212,22 @@ try {
     if (mode === "missing")
       assert.match(result.reason, /could not find “Add to cart”/i);
     await tab.close();
+  }
+
+  if (!agent) {
+    await page.goto(base + "/books");
+    await panel.reload();
+    await panel.locator("#share").check();
+    await panel.getByRole("button", { name: "Start recording" }).click();
+    await panel.getByRole("button", { name: "Review recording" }).waitFor();
+    await page.getByLabel("Book title").focus();
+    const testKey = "ghp_fixtureExample123456";
+    await page.keyboard.insertText(testKey);
+    await page.getByLabel("Format").focus();
+    await panel.getByText(/Sensitive value found/).waitFor();
+    const { draft } = await worker.evaluate(() => chrome.storage.session.get("draft"));
+    assert.deepEqual(draft.steps, [], "a key-shaped input cannot become a recorded step");
+    assert.ok(!JSON.stringify(draft).includes(testKey));
   }
 } finally {
   await agent?.client.close();

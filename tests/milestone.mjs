@@ -140,6 +140,21 @@ try {
     }, { shot: archive.run.steps[0].screenshot, point: maskPoint });
     assert.ok([184, 194, 192].every((v, i) => Math.abs(pixel[i] - v) < 6),
       "exported image must cover prefilled input pixels");
+    if (!disabled) {
+      await panel.getByText("View screenshot", { exact: true }).click();
+      const [expanded] = await Promise.all([
+        browser.waitForEvent("page"),
+        panel.getByRole("link", { name: /Expand screenshot/ }).click(),
+      ]);
+      await expanded.getByRole("dialog", { name: /Step 1.*Reveal/ }).waitFor();
+      await expanded.getByLabel("Screenshot zoom").selectOption("2");
+      await expanded.waitForFunction(() => {
+        const image = document.querySelector(".shot-paper img");
+        return image.naturalWidth > 0 && image.clientWidth === 2 * image.naturalWidth;
+      });
+      assert.ok(await expanded.locator(".shot-paper span").isVisible());
+      await Promise.all([expanded.waitForEvent("close"), expanded.getByRole("button", { name: "Close" }).click()]);
+    }
     console.log(result.outcome, "·", result.reason);
   }
   // Secret-shaped text elsewhere on the page withholds the entire frame.
@@ -162,7 +177,7 @@ try {
   await panel.getByRole("button", { name: "Run", exact: true }).click();
   await panel.waitForFunction((id) => document.querySelector("#saved-runs").value !== id, old);
   const privateArchive = await exported(panel.locator("#export-run"));
-  assert.ok(privateArchive.run.steps[0].screenshot.reason);
+  assert.match(privateArchive.run.steps[0].screenshot.reason, /credential pattern is visible/);
   assert.ok(!JSON.stringify(privateArchive).includes("sk-fixture"));
   const retained = await worker.evaluate(() => chrome.storage.local.getKeys());
   assert.equal(retained.filter((key) => key.startsWith("run_")).length,20);

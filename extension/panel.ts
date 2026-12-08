@@ -159,7 +159,7 @@ async function render() {
           ? "Input value withheld" : "Input · " + lastRun.inputs[index];
         row.append(input);
       }
-      if (step.outcome !== "pending") row.append(preview(step.screenshot));
+      if (step.outcome !== "pending") row.append(preview(step.screenshot, lastRun.runId, index));
       el("outcomes").append(row);
     }
   el("status").textContent = running

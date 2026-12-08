@@ -185,14 +185,17 @@ section h2 {
   margin: 10px 0 20px;
   overflow-wrap: anywhere;
 }
-figure {
+#frame {
+  display: block; width: 100%; padding: 0; cursor: zoom-in; border-radius: 0;
   position: relative;
   margin: 0;
   border: 1px solid var(--line);
   overflow: hidden;
   background: white;
 }
-figure img {
+#frame:hover { filter: none; }
+#frame b { position: absolute; bottom: 8px; right: 8px; padding: 3px 8px; border-radius: 3px; color: white; background: #163d32; font-size: 12px; }
+#frame img {
   display: block;
   width: 100%;
   height: auto;

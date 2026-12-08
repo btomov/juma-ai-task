@@ -15,7 +15,7 @@ Sharing typed examples is off by default. Turn it on before recording to prefill
 
 ## Review and export
 
-Choose **Export** beside a recording in the Library. The recording file contains the steps, targets, checks and permitted example inputs. During replay, expand **View screenshot** in Run activity to inspect a step. Choose a saved run and **Export run** to include the permitted inputs actually used, screenshots, outcomes and stop reason. Chrome retains the newest 20 runs and removes older runs and their images. Export a run to keep it independently of the extension.
+Choose **Export** beside a recording in the Library. The recording file contains the steps, targets, checks and permitted example inputs. After a run, expand **View screenshot** in Run activity and click the image to inspect it in a full tab. The offline viewer also expands screenshots. Switch from **Fit to window** to **100%** or **200%** for detail. Choose a saved run and **Export run** to include the permitted inputs actually used, screenshots, outcomes and stop reason. Chrome retains the newest 20 runs and removes older runs and their images. Export a run to keep it independently of the extension.
 
 After `npm run build`, open `dist/viewer/index.html` in a browser. Use **Open export**, drop a JSON file onto the page, or choose a sample. The viewer starts stopped runs at the failed step and labels subsequent steps **Not run**. All files and bundled samples open offline. For static hosting, deploy the three files in `dist/viewer/` together.
 
@@ -23,11 +23,11 @@ The samples were exported from live websites. [Bookshop recording](viewer/sample
 
 The version 1 JSON envelope identifies the format as `show-me-once` and the kind as `recording` or `run`. A run keeps its source definition even after the recording is deleted. A screenshot contains an embedded WebP, CSS viewport dimensions and optional target bounds `[x, y, width, height]`. Unavailable images carry a reason. The viewer also reads earlier recording exports that contain images.
 
-Capture takes place in the replay tab while its debugger is already attached. The worker hides the overlay and compares the document, scroll position, viewport, field masks and target bounds before and after capture. It masks fields and embedded browsing surfaces at full resolution before scaling. A visible password field, a recognized credential in visible text, or a previously typed value excluded from exports withholds the image. A failed search for the first input still captures the page if it passes those checks. Ordinary illustrations and styling remain visible. Use public pages for shared samples. The scanner cannot classify arbitrary confidential prose or credentials drawn into an image or canvas. Only sanitized images enter extension storage. MCP tools return run summaries.
+Capture takes place in the replay tab while its debugger is already attached. The worker hides the overlay and compares the document, scroll position, viewport, field masks and target bounds before and after capture. It masks embedded browsing surfaces and any text field holding something other than a shared run value, such as autofill, at full resolution before scaling. Empty fields, fields showing a shared value, and selects stay visible. The runner uses excluded values in memory to locate and mask matching text on each page, including matches split across styled elements. It also covers canvas and video surfaces when a run has excluded values. A visible password field, recognizable credential, or matching CSS-generated text that cannot be located precisely withholds that frame. Known key formats and long token-like strings are rejected as inputs even in ordinary text fields. Use public pages for shared samples. Arbitrary secrets have no universal signature, and the scanner does not read text baked into images or recognize every transformation of a value. Only sanitized images enter extension storage. MCP tools return run summaries.
 
 ## Call a recording from an agent
 
-Use Node 22+ and Chrome 120+. After building, reload the unpacked extension and confirm **v0.4.2** in the panel. Keep Chrome open. Existing multi-step recordings acquire tool parameters automatically.
+Use Node 22+ and Chrome 120+. After building, reload the unpacked extension and confirm **v0.4.5** in the panel. Keep Chrome open. Existing multi-step recordings acquire tool parameters automatically.
 
 **Claude Code.** From this repository, register the server once:
 

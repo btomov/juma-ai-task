@@ -1,3 +1,4 @@
+import { enlargeScreenshot, markTarget } from "../screenshot-view";
 import {
   summary,
   verification,
@@ -86,6 +87,7 @@ function read(data: Archive) {
 }
 
 function showImage(shot: Screenshot | undefined, state: string) {
+  el("frame").onclick = null;
   el("frame").hidden = true;
   el("missing").hidden = false;
   el("target").hidden = true;
@@ -118,20 +120,9 @@ function showImage(shot: Screenshot | undefined, state: string) {
   img.src = shot.data;
   el("frame").hidden = false;
   el("missing").hidden = true;
-  if (
-    Array.isArray(shot.target) &&
-    shot.target.length === 4 &&
-    shot.target.every(Number.isFinite)
-  ) {
-    const [x, y, w, h] = shot.target;
-    Object.assign(el("target").style, {
-      left: (x / shot.width) * 100 + "%",
-      top: (y / shot.height) * 100 + "%",
-      width: (w / shot.width) * 100 + "%",
-      height: (h / shot.height) * 100 + "%",
-    });
-    el("target").hidden = false;
-  }
+  markTarget(el("target"), shot);
+  el("frame").onclick = () => enlargeScreenshot(shot.data, shot, el("position").textContent + " · " + el("action").textContent);
+
 }
 
 function open(data: unknown) {

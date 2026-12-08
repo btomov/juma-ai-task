@@ -15,7 +15,12 @@ const books = `<!doctype html><meta charset="utf-8"><title>Book search</title><m
 const modes=(localStorage.bookFixture||"").split(","),btn=document.querySelector("button"),q=document.querySelector("#q");
 document.querySelector("form").addEventListener("input", e => {
   if(e.target.name!=="q")return;
-  const heading=document.createElement("h3");heading.textContent=e.target.value;
+  const heading=document.createElement("h3");
+  const prefix=document.createElement("span");prefix.textContent="Suggestion: ";
+  const first=document.createElement("b"),rest=document.createElement("span");
+  first.textContent=e.target.value.slice(0,3).toUpperCase();
+  rest.textContent=e.target.value.slice(3);
+  heading.append(prefix,first,rest);
   document.querySelector("#suggestions").replaceChildren(heading);
 });
 if(modes.includes("no-field"))q.remove();

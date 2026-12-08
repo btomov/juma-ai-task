@@ -13,6 +13,7 @@ async function buildBundles(outdir, ports) {
         "extension/worker.ts",
         "extension/page.ts",
         "extension/panel.ts",
+        "extension/screenshot.ts",
       ],
       define,
       bundle: true,
@@ -30,7 +31,7 @@ async function buildBundles(outdir, ports) {
       outfile: outdir + "/mcp-server.cjs",
       external: ["bufferutil", "utf-8-validate"],
     }),
-    ...["manifest.json", "panel.html", "panel.css"].map((name) =>
+    ...["manifest.json", "panel.html", "panel.css", "screenshot.html"].map((name) =>
       cp("extension/" + name, outdir + "/extension/" + name),
     ),
   ]);
@@ -46,7 +47,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   await buildBundles("dist", [39271, 39272]);
   await build({
     entryPoints: ["viewer/main.ts"], outfile: "dist/viewer/viewer.js", bundle: true,
-    target: "es2022", define: { __BRIDGE_PORTS__: "[]" },
+    target: "es2022", loader: { ".css": "text" }, define: { __BRIDGE_PORTS__: "[]" },
   });
   await Promise.all(["index.html", "viewer.css"].map(name => cp("viewer/" + name, "dist/viewer/" + name)));
 }

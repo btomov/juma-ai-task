@@ -436,6 +436,15 @@ export async function replay(
       ),
     ),
   };
+  // These values live only in this replay. The content script returns mask
+  // rectangles, so neither the text nor a list of matches enters the archive.
+  const runValues = (shared: boolean) => [...new Set(steps.flatMap((step, index) =>
+    step.action === "fill" && (step.input?.example !== undefined) === shared && values[index]
+      ? [values[index]]
+      : [],
+  ))];
+  const excludedValues = runValues(false);
+  const sharedValues = runValues(true);
   let tab: number | undefined;
   let interruption = "";
   const traffic: Traffic = { inflight: new Set(), last: Date.now() };
@@ -479,7 +488,8 @@ export async function replay(
       checkPreconditions(run, step, before);
       const ready = await resolve(run, step);
       outcomes[index].screenshot = await runScreenshot(tab, {
-        privateText: known(run, index - 1).some((i) => i.hidden),
+        excludedValues,
+        sharedValues,
         origin: step.before.origin,
         target: step.target,
       });
@@ -515,9 +525,8 @@ export async function replay(
     if (failed) {
       if (!failed.screenshot && tab && !signal.aborted && !interruption)
         failed.screenshot = await runScreenshot(tab, {
-          // Every action gets a screenshot before it starts. A missing one here
-          // means this step failed before it could type anything.
-          privateText: steps.slice(0, result.verifiedSteps).some((s) => s.action === "fill" && s.input?.example === undefined),
+          excludedValues,
+          sharedValues,
           origin: steps[result.verifiedSteps].before.origin,
           target: steps[result.verifiedSteps].target,
         });

@@ -1,8 +1,9 @@
 import type { Screenshot, Target } from "../shared";
-import type { FrameLayout } from "./frame";
+import type { FrameMeasurement } from "./frame";
 
 interface CaptureOptions {
-  privateText?: boolean;
+  excludedValues: string[];
+  sharedValues: string[];
   target?: Target;
   origin?: string;
 }
@@ -12,12 +13,13 @@ async function capture(
   tabId: number,
   options: CaptureOptions,
 ): Promise<Screenshot | undefined> {
-  const measure = (): Promise<FrameLayout | null> =>
+  const measure = (): Promise<FrameMeasurement | null> =>
     chrome.tabs.sendMessage(tabId, {
       type: "measureFrame",
       ...options,
     });
   const before = await measure();
+  if (before && "reason" in before) return before;
   if (
     !before?.documentId ||
     (options.origin && before.origin !== options.origin)
@@ -32,6 +34,7 @@ async function capture(
     },
   )) as { data: string };
   const after = await measure();
+  if (after && "reason" in after) return after;
   if (JSON.stringify(before) !== JSON.stringify(after)) return;
   const sourceImage = await fetch("data:image/png;base64," + shot.data);
   const bitmap = await createImageBitmap(await sourceImage.blob());
@@ -43,15 +46,19 @@ async function capture(
     ctx.scale(bitmap.width / width, bitmap.height / height);
     ctx.fillStyle = "#b8c2c0";
     for (const [x, y, w, h] of masks) ctx.fillRect(x - 4, y - 4, w + 8, h + 8);
-    const scale = Math.min(1, 1200 / width, 900 / height);
-    const small = new OffscreenCanvas(
-      Math.max(1, Math.round(width * scale)),
-      Math.max(1, Math.round(height * scale)),
-    );
-    small.getContext("2d")!.drawImage(source, 0, 0, small.width, small.height);
-    const blob = await small.convertToBlob({
+    // Keep fine text readable when the screenshot is opened in its own tab.
+    const scale = Math.min(1, 2560 / bitmap.width, 1600 / bitmap.height);
+    let output = source;
+    if (scale < 1) {
+      output = new OffscreenCanvas(
+        Math.max(1, Math.round(bitmap.width * scale)),
+        Math.max(1, Math.round(bitmap.height * scale)),
+      );
+      output.getContext("2d")!.drawImage(source, 0, 0, output.width, output.height);
+    }
+    const blob = await output.convertToBlob({
       type: "image/webp",
-      quality: 0.75,
+      quality: 0.85,
     });
     const data = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -69,8 +76,6 @@ export async function runScreenshot(
   tab: number,
   options: CaptureOptions,
 ): Promise<Screenshot> {
-  if (options.privateText)
-    return { reason: "Screenshot withheld because an earlier typed value was excluded from saved recordings and exports." };
   try {
     await chrome.tabs.sendMessage(tab, { type: "captureMode", hidden: true });
     const frame = await capture(tab, options);
@@ -83,7 +88,6 @@ export async function runScreenshot(
       .catch(() => {});
   }
   return {
-    reason:
-      "The view changed, was unavailable, or contained a visible credential.",
+    reason: "The page was unavailable or changed during capture.",
   };
 }

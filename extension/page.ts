@@ -90,7 +90,8 @@ function install() {
       recorder.flush();
       return pending;
     },
-    measureFrame: (msg) => msg.privateText ? null : measureFrame(msg.target, overlay?.host),
+    measureFrame: (msg) =>
+      measureFrame(msg.target, overlay?.host, msg.excludedValues, msg.sharedValues),
     captureMode: (msg) => overlay?.captureMode(!!msg.hidden),
     snapshot: (msg) => snapshot(msg.inputs ?? recorder.inputs()),
     probe: (msg) => probe(msg.target, msg.point, overlay?.clearHitPoint),
