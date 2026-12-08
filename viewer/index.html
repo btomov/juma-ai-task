@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'"
+    />
+    <title>Timeline · Show Me Once</title>
+    <link rel="stylesheet" href="viewer.css" />
+    <script defer src="viewer.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><b aria-hidden="true">◎</b> Show Me Once</div>
+      <div class="actions">
+        <label class="sr" for="samples">Open a sample</label
+        ><select id="samples">
+          <option value="">Samples</option>
+        </select>
+        <button id="open">Open export</button
+        ><input id="file" type="file" accept=".json,application/json" hidden />
+      </div>
+    </header>
+    <main>
+      <p role="alert" id="error" hidden></p>
+      <div class="intro">
+        <p id="kind"></p>
+        <h1 id="name">Timeline</h1>
+        <p id="meta"></p>
+      </div>
+      <div class="workspace">
+        <nav aria-label="Timeline">
+          <h2>Steps</h2>
+          <ol id="steps"></ol>
+        </nav>
+        <section aria-labelledby="action">
+          <div class="step-head">
+            <p id="position"></p>
+            <strong id="state"></strong>
+          </div>
+          <h2 id="action"></h2>
+          <p id="stop-reason" role="status" hidden></p>
+          <figure id="frame" hidden>
+            <img id="image" alt="Browser viewport at this step" /><span
+              id="target"
+              aria-hidden="true"
+              hidden
+            ></span>
+          </figure>
+          <p id="missing" hidden></p>
+          <dl id="details"></dl>
+        </section>
+      </div>
+      <footer>
+        Open or drop a recording or run export. Files open locally in your
+        browser.
+      </footer>
+    </main>
+  </body>
+</html>

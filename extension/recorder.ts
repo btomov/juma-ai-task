@@ -12,18 +12,15 @@ import {
 } from "./dom";
 import { digest, knownInput, sensitiveValue, variants } from "./evidence";
 import { snapshot } from "./observe";
-import { changedFrame, framePoint, type FramePoint } from "./frame";
 
 type Arm = { share: boolean; inputs?: KnownInput[] };
-type Pressed = { el: Element; initial: State | null; point: FramePoint };
+type Pressed = { el: Element; initial: State | null };
 
 const SIGN_IN = "Sign in before recording. This step was not recorded.";
 
 export function createRecorder(send: (message: object) => void) {
   let armed = false;
   let share = false;
-  let privateText = false;
-  let fieldPoint: FramePoint | undefined;
   let inputs: KnownInput[] = [];
   let editing: Element | undefined;
   let previous: Element | undefined;
@@ -76,13 +73,7 @@ export function createRecorder(send: (message: object) => void) {
       ...extra,
     };
     const previousState = previous?.isConnected ? state(previous) : null;
-    const point = action === "fill" && fieldPoint ? fieldPoint :
-      pressed?.el === el && action === "click" ? pressed.point : framePoint(el);
-    send({
-      type: "captured", step, point,
-      currentPoint: action === "fill" ? framePoint(el) : point,
-      replacesPrevious, previousState,
-    });
+    send({ type: "captured", step, replacesPrevious, previousState });
     previous = el;
     if (action !== "fill") lastFill = undefined;
   }
@@ -128,9 +119,6 @@ export function createRecorder(send: (message: object) => void) {
     const replaced =
       editing && !editing.isConnected && keyOf(editing) === keyOf(el);
     if (editing && editing !== el && !replaced) flush();
-    if (!editing && !replaced) fieldPoint = pressed?.el === el ? pressed.point : framePoint(el);
-    if (!share) privateText = true;
-    changedFrame();
     editing = el;
   }
 
@@ -141,8 +129,7 @@ export function createRecorder(send: (message: object) => void) {
     const el = control(e) ?? label?.control ?? undefined;
     if (el && sensitive(el)) return fail(SIGN_IN);
     if (editing && editing !== el) flush();
-    pressed = el ? { el, initial: state(el), point: framePoint(el) } : undefined;
-    if (pressed) send({ type: "rememberFrame", point: pressed.point });
+    pressed = el ? { el, initial: state(el) } : undefined;
   }
 
   function onChange(e: Event) {
@@ -214,8 +201,6 @@ export function createRecorder(send: (message: object) => void) {
       previous = editing = lastFill = pressed = undefined;
       share = options.share;
       inputs = options.inputs ?? [];
-      changedFrame();
-      privateText = inputs.some((input) => input.hidden);
       armed = true;
     },
     disarm() {
@@ -226,7 +211,5 @@ export function createRecorder(send: (message: object) => void) {
       armed = false;
     },
     inputs: () => inputs,
-    privateText: () => privateText,
-    armed: () => armed,
   };
 }

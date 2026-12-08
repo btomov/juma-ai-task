@@ -137,12 +137,15 @@ export function role(el: Element): string {
     return ["checkbox", "radio"].includes(el.type) ? el.type : "button";
   return implicitRoles[el.tagName] ?? el.localName;
 }
-export function name(el: Element): string {
+function referencedLabel(el: Element) {
   const root = el.getRootNode() as Document | ShadowRoot;
-  const references = (el.getAttribute("aria-labelledby") ?? "")
+  return (el.getAttribute("aria-labelledby") ?? "")
     .split(/\s+/)
     .filter(Boolean)
-    .map((id) => root.getElementById(id)?.textContent ?? "");
+    .map((id) => root.getElementById(id)?.textContent ?? "")
+    .join(" ");
+}
+export function name(el: Element): string {
   const labels =
     el instanceof HTMLInputElement ||
     el instanceof HTMLSelectElement ||
@@ -156,7 +159,7 @@ export function name(el: Element): string {
       ? input.alt
       : "";
   const candidates = [
-    references.join(" "),
+    referencedLabel(el),
     el.getAttribute("aria-label"),
     labels.join(" "),
     textRoles.includes(role(el)) ? el.textContent : "",
@@ -191,9 +194,21 @@ export function state(el?: Element): State | null {
   return null;
 }
 
+// Group names belong to the fieldset itself. Suggestion lists often insert
+// headings, images and tables into an otherwise unnamed search fieldset.
+function fieldsetName(group: Element) {
+  return (
+    clean(referencedLabel(group)) ||
+    clean(group.getAttribute("aria-label")) ||
+    clean(group.querySelector(":scope > legend")?.textContent) ||
+    clean(group.getAttribute("title"))
+  );
+}
+
 function containerScope(el: Element) {
   const c = el.parentElement?.closest(containers);
   if (!c) return "";
+  if (c.matches("fieldset")) return fieldsetName(c);
   const item = c.matches(itemContainers)
     ? c.querySelector("legend,h1,h2,h3,h4,h5,h6,th,td")?.textContent
     : "";
@@ -247,6 +262,7 @@ export function identify(el: Element): Target {
     id: digest(stableId(el)),
     testId: digest(el.getAttribute("data-testid") ?? ""),
     scope: digest(scope),
+    ...(scope ? { strictScope: true as const } : {}),
     label: "",
   };
 }
@@ -255,23 +271,46 @@ export const describe = (el: Element, inputs: KnownInput[]): Target => ({
   label: readable(name(el), inputs),
 });
 
-// The accessible name and, when recorded, the test id and enclosing item must
-// match. A DOM id only breaks ties, because pages often swap the element that
-// carries it (Wikipedia replaces its search box on focus).
+// Older recordings could use a suggestion heading as the fieldset's name.
+// Only recover that scope from a uniquely identified textbox. Its verified
+// value then anchors sibling actions to the very same unnamed fieldset.
+const verifiedFieldsets = new WeakMap<Element, string>();
+function unnamedFieldset(el: Element) {
+  const group = el.parentElement?.closest(containers);
+  return group?.matches("fieldset") && !fieldsetName(group) ? group : undefined;
+}
+
+export function rememberVerifiedField(el: Element, target: Target) {
+  if (
+    target.strictScope || target.role !== "textbox" || !target.id ||
+    !target.scope || digest(stableId(el)) !== target.id
+  ) return;
+  const group = unnamedFieldset(el);
+  if (group) verifiedFieldsets.set(group, target.scope);
+}
+
 export function matches(target: Target): Element[] {
-  let found = all(controls).filter((el) => {
+  const candidates = all(controls).filter((el) => {
     if (role(el) !== target.role || !usable(el)) return false;
     if (target.name && digest(name(el)) !== target.name) return false;
-    const testId = digest(el.getAttribute("data-testid") ?? "");
-    if (target.testId && testId !== target.testId) return false;
-    if (!target.name && !target.testId && digest(stableId(el)) !== target.id)
-      return false;
-    return (
-      !target.scope ||
-      digest(itemScope(el)) === target.scope ||
-      digest(containerScope(el)) === target.scope
-    );
+    if (target.testId && digest(el.getAttribute("data-testid") ?? "") !== target.testId) return false;
+    return !!(target.name || target.testId) || digest(stableId(el)) === target.id;
   });
+  let found = candidates;
+  if (target.scope) {
+    found = candidates.filter((el) =>
+      digest(containerScope(el)) === target.scope || digest(itemScope(el)) === target.scope
+    );
+    if (!found.length && !target.strictScope) {
+      found = candidates.filter((el) => {
+        const group = unnamedFieldset(el);
+        if (!group) return false;
+        if (verifiedFieldsets.get(group) === target.scope) return true;
+        return candidates.length === 1 && target.role === "textbox" &&
+          !!target.name && !!target.id && digest(stableId(el)) === target.id;
+      });
+    }
+  }
   if (found.length > 1 && target.id) {
     const byId = found.filter((el) => digest(stableId(el)) === target.id);
     if (byId.length === 1) found = byId;

@@ -13,6 +13,8 @@ export interface Target {
   id: string;
   testId: string;
   scope: string;
+  // Present when the recorder excluded suggestion content from group names.
+  strictScope?: true;
   // Readable name for the panel and viewer; withheld inputs appear as {field}.
   label: string;
 }

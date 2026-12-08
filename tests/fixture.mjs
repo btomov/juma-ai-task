@@ -7,12 +7,18 @@ import { pathToFileURL } from "node:url";
 //   ambiguous  a second, identical Search button appears
 //   unverified submitting does nothing
 const books = `<!doctype html><meta charset="utf-8"><title>Book search</title><main>
-<h1>Book search</h1><form action="/results">
+<h1>Book search</h1><form action="/results"><fieldset>
 <label for="q">Book title</label><input id="q" name="q" type="search" required>
 <label for="format">Format</label><select id="format" name="format"><option>Any</option><option>Paperback</option><option>Hardcover</option></select>
 <label><input name="stock" type="checkbox">In stock</label>
-<button>Search</button></form></main><script>
+<button>Search</button><div id="suggestions"></div></fieldset></form></main><script>
 const modes=(localStorage.bookFixture||"").split(","),btn=document.querySelector("button"),q=document.querySelector("#q");
+document.querySelector("form").addEventListener("input", e => {
+  if(e.target.name!=="q")return;
+  const heading=document.createElement("h3");heading.textContent=e.target.value;
+  document.querySelector("#suggestions").replaceChildren(heading);
+});
+if(modes.includes("no-field"))q.remove();
 if(modes.includes("swap"))q.addEventListener("input",()=>{const fresh=q.cloneNode();fresh.removeAttribute("id");fresh.setAttribute("aria-label","Book title");fresh.value=q.value;q.replaceWith(fresh);fresh.focus();fresh.setSelectionRange(fresh.value.length,fresh.value.length);},{once:true});
 if(modes.includes("ambiguous"))btn.after(btn.cloneNode(true));
 if(modes.includes("redraw"))btn.onmouseenter=()=>{const fresh=btn.cloneNode(true);fresh.style.marginLeft="24px";btn.replaceWith(fresh);};
@@ -44,8 +50,9 @@ document.querySelector(".cards").append(card);}
 
 const reveal = `<!doctype html><meta charset="utf-8"><title>Interaction fixture</title><main><h1>Interaction fixture</h1>
 <p>Reveal the result with a browser click.</p><div id="control"></div><p role="status" hidden>Revealed</p>
-<label><input id="disable" type="checkbox">Disable response in fresh tabs</label></main>
+<label><input id="disable" type="checkbox">Disable response in fresh tabs</label><input id="prefilled" style="background:red" value="ordinary prefilled value"></main>
 <script>
+if(localStorage.privateFixture)document.body.append(document.createTextNode("sk-fixture000000000000"));
 const root=document.querySelector('#control').attachShadow({mode:'open'});
 root.innerHTML='<button>Reveal</button>';
 const disabled=document.querySelector('#disable');

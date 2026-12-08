@@ -30,7 +30,10 @@ try {
     browser.serviceWorkers()[0] ??
     (await browser.waitForEvent("serviceworker"));
   const page = await browser.newPage();
-  await page.goto("http://127.0.0.1:" + site.address().port + "/");
+  const start = "http://127.0.0.1:" + site.address().port +
+    "/projects/123e4567-e89b-12d3-a456-426614174000/products/apple-iphone-15-pro-max-256gb-natural-titanium" +
+    "/wiki/History_of_the_English_language_in_North_America";
+  await page.goto(start + "?token=private-test-value");
   await page
     .getByRole("button", { name: "Reveal" })
     .evaluate((el) => el.click());
@@ -39,13 +42,7 @@ try {
     false,
     "Synthetic click must be rejected",
   );
-  const sourceTab = await worker.evaluate(async () =>
-    (await chrome.tabs.query({})).find((t) => t.title === "Interaction fixture").id);
-  const maskPoint = await page.evaluate(() => {
-    const field = document.createElement("input");
-    field.value = "ordinary prefilled value";
-    field.style.background = "red";
-    document.body.append(field);
+  const maskPoint = await page.locator("#prefilled").evaluate((field) => {
     const r = field.getBoundingClientRect();
     return [r.x + r.width / 2, r.y + r.height / 2];
   });
@@ -69,21 +66,8 @@ try {
   const recording = await exported(panel.getByRole("button", { name: "Export", exact: true }));
   assert.equal(recording.kind, "recording");
   assert.equal(recording.version, 1);
-  const recordedShot = recording.recording.steps[0].screenshot;
-  assert.match(recordedShot.data ?? "", /^data:image\/webp;base64,/, JSON.stringify(recordedShot.reason));
-  assert.ok(recordedShot.target[2] > 0);
-  const pixel = await panel.evaluate(async ({ shot, point }) => {
-    const img = new Image();
-    img.src = shot.data;
-    await img.decode();
-    const canvas = new OffscreenCanvas(img.width, img.height);
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(img, 0, 0);
-    return [...ctx.getImageData(point[0] * img.width / shot.width, point[1] * img.height / shot.height, 1, 1).data];
-  }, { shot: recordedShot, point: maskPoint });
-  assert.ok([184, 194, 192].every((v, i) => Math.abs(pixel[i] - v) < 6),
-    "exported image must cover prefilled input pixels");
-
+  assert.equal(recording.recording.start, start);
+  assert.equal(recording.recording.steps[0].screenshot, undefined);
   const [{ id }] = await worker.evaluate(
     async () => (await chrome.storage.local.get("recordings")).recordings,
   );
@@ -106,7 +90,7 @@ try {
       .setChecked(disabled);
     if (client) {
       const response = await client.callTool({ name: id, arguments: {} });
-      assert.equal(response.isError, disabled);
+      assert.equal(response.isError, disabled, JSON.stringify(response));
     } else {
       const tool = "mcp__recordings__" + id;
       const { stdout } = await promisify(execFile)(
@@ -145,26 +129,45 @@ try {
     assert.equal(archive.recording.id, id);
     assert.match(archive.run.steps[0].screenshot.data, /^data:image\/webp;base64,/);
     assert.ok(!JSON.stringify(archive).includes('"imageId"'));
+    const pixel = await panel.evaluate(async ({ shot, point }) => {
+      const img = new Image();
+      img.src = shot.data;
+      await img.decode();
+      const canvas = new OffscreenCanvas(img.width, img.height);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      return [...ctx.getImageData(point[0] * img.width / shot.width, point[1] * img.height / shot.height, 1, 1).data];
+    }, { shot: archive.run.steps[0].screenshot, point: maskPoint });
+    assert.ok([184, 194, 192].every((v, i) => Math.abs(pixel[i] - v) < 6),
+      "exported image must cover prefilled input pixels");
     console.log(result.outcome, "·", result.reason);
   }
   // Secret-shaped text elsewhere on the page withholds the entire frame.
-  await page.evaluate(() => localStorage.removeItem("disabled"));
-  await page.reload();
-  await panel.locator("#tabs").selectOption(String(sourceTab));
   await page.evaluate(() => {
-    const note = document.createElement("p");
-    note.textContent = "sk-fixture000000000000";
-    document.body.append(note);
+    localStorage.removeItem("disabled");
+    localStorage.privateFixture = "true";
   });
-  await panel.getByRole("button", { name: "Start recording" }).click();
-  await panel.getByRole("button", { name: "Review recording" }).waitFor();
-  await page.getByRole("button", { name: "Reveal" }).click();
-  await panel.getByRole("button", { name: "Review recording" }).click();
-  await panel.getByLabel("Recording name").fill("Private page");
-  await panel.getByRole("button", { name: "Save recording" }).click();
-  const privateArchive = await exported(panel.locator(".row", { hasText: "Private page" }).getByText("Export"));
-  assert.ok(privateArchive.recording.steps[0].screenshot.reason);
+  // Exercise age-based eviction with images, without replaying twenty extra tabs.
+  await worker.evaluate(async () => {
+    const entries = {};
+    for (let i=0; i<20; i++) {
+      const key = "image_archive_" + i;
+      entries[key] = "test image";
+      entries["run_archive_" + i] = { runId: "archive_" + i, startedAt: new Date(i).toISOString(),
+        steps: [{ screenshot: { imageId: key } }] };
+    }
+    await chrome.storage.local.set(entries);
+  });
+  const old = await worker.evaluate(async () => (await chrome.storage.local.get("lastRun")).lastRun.runId);
+  await panel.getByRole("button", { name: "Run", exact: true }).click();
+  await panel.waitForFunction((id) => document.querySelector("#saved-runs").value !== id, old);
+  const privateArchive = await exported(panel.locator("#export-run"));
+  assert.ok(privateArchive.run.steps[0].screenshot.reason);
   assert.ok(!JSON.stringify(privateArchive).includes("sk-fixture"));
+  const retained = await worker.evaluate(() => chrome.storage.local.getKeys());
+  assert.equal(retained.filter((key) => key.startsWith("run_")).length,20);
+  assert.ok(!retained.includes("run_archive_0") && !retained.includes("image_archive_0"));
+  assert.ok(retained.includes("run_archive_19") && retained.includes("image_archive_19"));
 
 } finally {
   await client?.close();

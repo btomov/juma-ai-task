@@ -1,7 +1,7 @@
 // What a recording keeps once saved: no credentials in its address, no page
 // observations beyond what replay needs, and no withheld example values.
 import type { Draft, Step, Task } from "../shared";
-import { sensitiveValue } from "./evidence";
+import { credentialValue, sensitiveValue } from "./evidence";
 
 const credentialParam =
   /token|secret|passw|auth|session|signature|api_?key|nonce|^(sig|sid|key|code|otp|state)$/i;
@@ -33,9 +33,9 @@ export function startUrl(href: string) {
     url.hash = "";
   }
   for (const part of (url.pathname + "/" + url.hash).split("/")) {
-    let value = part;
-    try { value = decodeURIComponent(part); } catch { /* Check literal escapes. */ }
-    if (sensitiveValue(value)) throw Error("Choose a starting URL without secret-looking values.");
+    let decoded = part;
+    try { decoded = decodeURIComponent(part); } catch { /* use the literal segment */ }
+    if (credentialValue(decoded)) throw Error("Choose a starting URL without credentials.");
   }
   return url.href;
 }
@@ -73,8 +73,6 @@ export function toTask(draft: Draft, name: string, withheld: number[]): Task {
       before: { origin, pathDigest, landmarks: [] },
       target: { ...step.target, label: scrub(step.target.label) },
     };
-    if (withheld.some((index) => index <= i))
-      saved.screenshot = { reason: "An earlier or current input was withheld at Save." };
     const check = saved.check;
     if (check?.kind === "appearance")
       saved.check = {

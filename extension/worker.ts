@@ -15,23 +15,8 @@ import { inferStep } from "./checks";
 import { sensitiveValue } from "./evidence";
 import { ask, inject, replay } from "./runner";
 import { startUrl, toTask } from "./save";
-import { storeImages } from "./archive";
-import { recordingCamera, withheld } from "./screenshots";
 
-let camera: ReturnType<typeof recordingCamera> | undefined;
-async function stopCamera() {
-  const active = camera;
-  if (!active) return;
-  camera = undefined;
-  active.close();
-  await chrome.debugger.detach({ tabId: active.tabId }).catch(() => {});
-}
-
-chrome.debugger.onDetach.addListener(({ tabId }) => {
-  if (!camera || tabId !== camera.tabId) return;
-  camera.close();
-  camera = undefined;
-});
+import { storeImages, trimRunHistory } from "./archive";
 
 const local = chrome.storage.local;
 const session = chrome.storage.session;
@@ -85,6 +70,7 @@ async function execute(
       const entries: Record<string, unknown> = { lastRun: result, ["run_" + result.runId]: result };
       storeImages(result.steps ?? [], entries, result.runId);
       await local.set(entries);
+      await trimRunHistory(result.runId);
       return result;
     } finally {
       runTab = undefined;
@@ -151,21 +137,6 @@ function enqueue(fn: () => Promise<void>) {
   return job;
 }
 
-async function storeDraft(current: Draft) {
-  while (true) {
-    try {
-      await session.set({ draft: current });
-      return;
-    } catch (error) {
-      // unlimitedStorage applies to saved files. Keep room in session storage
-      // for action evidence by dropping draft images if the quota is reached.
-      const last = [...current.steps].reverse().find((step) => step.screenshot && "data" in step.screenshot);
-      if (!last || !/quota/i.test(String(error))) throw error;
-      last.screenshot = withheld("The draft image storage limit was reached.");
-    }
-  }
-}
-
 function addStep(d: Draft, msg: Message) {
   const step: Step = msg.step;
   if (!step.target.name && !step.target.id && !step.target.testId) {
@@ -173,10 +144,7 @@ function addStep(d: Draft, msg: Message) {
     return;
   }
   // The page replaced the field mid-typing; the new capture supersedes it.
-  if (msg.replacesPrevious && d.steps.at(-1)?.action === "fill") {
-    const original = d.steps.pop()!.screenshot;
-    if (original && "data" in original) step.screenshot = original;
-  }
+  if (msg.replacesPrevious && d.steps.at(-1)?.action === "fill") d.steps.pop();
   const last = d.steps.at(-1);
   if (last) {
     const { before, target } = step;
@@ -186,30 +154,19 @@ function addStep(d: Draft, msg: Message) {
 }
 
 async function fromPage(msg: Message, tab: chrome.tabs.Tab) {
-  if (msg.type === "rememberFrame" && tab.id === camera?.tabId) return camera?.remember(msg.point);
   if (msg.type === "stopRun" && tab.id === runTab) return queue.stop();
   if (msg.type === "documentReady") {
-    await writes;
     const current = await draft();
-    if (recording(current, tab.id)) {
-      await arm(current);
-      void camera?.refresh();
-    }
+    if (recording(current, tab.id)) await arm(current);
     return;
   }
   return enqueue(async () => {
     const current = await draft();
     if (!recording(current, tab.id)) return;
-    if (msg.type === "unsupported") {
+    if (msg.type === "unsupported")
       current.issue = msg.reason || "Unsupported interaction.";
-      await stopCamera();
-    }
-    if (msg.type === "captured") {
-      msg.step.screenshot = await camera?.at(msg.point, msg.currentPoint) ?? withheld("Capture was unavailable.");
-      addStep(current, msg);
-      if (current.issue) await stopCamera();
-    }
-    await storeDraft(current);
+    if (msg.type === "captured") addStep(current, msg);
+    await session.set({ draft: current });
   });
 }
 
@@ -233,14 +190,8 @@ async function fromPanel(msg: Message) {
           await startRecorderScript();
           await inject(msg.tabId);
           await arm(fresh);
-          try {
-            await chrome.debugger.attach({ tabId: msg.tabId }, "1.3");
-            camera = recordingCamera(msg.tabId);
-            await camera.refresh();
-          } catch { /* Recording still works when Chrome declines screenshots. */ }
           await session.set({ draft: fresh });
         } catch (e) {
-          await stopCamera();
           await ask(msg.tabId, "disarm").catch(() => {});
           await stopRecorderScript();
           throw e;
@@ -261,9 +212,8 @@ async function fromPanel(msg: Message) {
         const after = await ask(d.tabId, "snapshot");
         const probe = await ask(d.tabId, "probe", { target: last.target });
         last.check = inferStep(d.steps, after, probe.state);
-        await stopCamera();
         d.reviewed = true;
-        await storeDraft(d);
+        await session.set({ draft: d });
         await stopRecorderScript();
       });
     }
@@ -284,15 +234,12 @@ async function fromPanel(msg: Message) {
         throw Error("Use a description without secrets.");
       if (description) task.description = description;
       recordings.push(task);
-      const entries: Record<string, unknown> = { recordings };
-      storeImages(task.steps, entries, task.id);
-      await local.set(entries);
+      await local.set({ recordings });
       await session.remove("draft");
       return bridge.publish();
     }
     case "discard": {
       const d = await draft();
-      await stopCamera();
       if (d) await ask(d.tabId, "disarm").catch(() => {});
       await session.remove("draft");
       return stopRecorderScript();

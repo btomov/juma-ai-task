@@ -82,9 +82,9 @@ export async function checkAgentRuns(client, book, page, browser) {
     onprogress: (event) => progress.push(event.progress),
   });
   const [stopped, passed] = await Promise.all([first, second]);
-  assert.equal(stopped.isError, true);
+  assert.equal(stopped.isError, true, JSON.stringify(stopped));
   assert.match(stopped.structuredContent.reason, /did not navigate/i);
-  assert.equal(passed.isError, false);
+  assert.equal(passed.isError, false, JSON.stringify(passed));
   assert.equal(passed.structuredContent.verifiedSteps, book.steps.length);
   assert.deepEqual(progress, [0, ...book.steps.map((_, i) => i + 1)]);
   assert.ok(

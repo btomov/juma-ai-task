@@ -1,5 +1,3 @@
-import { startUrl } from "./save";
-import { sensitiveValue } from "./evidence";
 import type { Result, Screenshot, Task } from "../shared";
 
 type Illustrated = { screenshot?: Screenshot; outcome?: string };
@@ -51,17 +49,6 @@ async function embedImages(steps: Illustrated[]) {
 
 export async function downloadArchive(task?: Task, result?: Result) {
   const recording = structuredClone(result?.recording ?? task ?? null);
-  if (recording) {
-    // Older versions accepted secret-shaped names and URLs.
-    if (
-      sensitiveValue(recording.name) ||
-      sensitiveValue(recording.description ?? "")
-    )
-      throw Error(
-        "This recording contains sensitive metadata and cannot be exported.",
-      );
-    recording.start = startUrl(recording.start);
-  }
   const run = result && structuredClone(result);
   if (run) {
     delete run.recording;
@@ -72,7 +59,7 @@ export async function downloadArchive(task?: Task, result?: Result) {
         if (step.input) delete step.input.example;
       }
     }
-  } else if (recording) await embedImages(recording.steps);
+  } else if (recording) await embedImages(recording.steps.filter((step) => step.screenshot));
   const kind = run ? "run" : "recording";
   const archive = { format: "show-me-once", version: 1, kind, recording, run };
   const url = URL.createObjectURL(
@@ -88,4 +75,19 @@ export async function downloadArchive(task?: Task, result?: Result) {
     ".json";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function trimRunHistory(latest: string) {
+  const local = chrome.storage.local;
+  const keys = typeof local.getKeys === "function" ? await local.getKeys() : Object.keys(await local.get(null));
+  const runKeys = keys.filter((key) => key.startsWith("run_") && key !== "run_" + latest);
+  if (runKeys.length < 20) return;
+  const runs = Object.values(await local.get(runKeys)) as Result[];
+  runs.sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? ""));
+  const expired = runs.slice(19).flatMap((run) => [
+    "run_" + run.runId,
+    ...(run.steps ?? []).flatMap(({ screenshot }) =>
+      screenshot && "imageId" in screenshot ? [screenshot.imageId] : []),
+  ]);
+  await local.remove(expired);
 }

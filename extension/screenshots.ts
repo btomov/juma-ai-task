@@ -1,13 +1,7 @@
-import type { Box, Screenshot, Target } from "../shared";
-import type { FrameLayout, FramePoint } from "./frame";
-
-type Frame = { layout: FrameLayout; data: string };
-export const withheld = (reason: string): Screenshot => ({ reason });
-const unavailable = () =>
-  withheld("No stable, privacy-checked view was available.");
+import type { Screenshot, Target } from "../shared";
+import type { FrameLayout } from "./frame";
 
 interface CaptureOptions {
-  recording?: boolean;
   privateText?: boolean;
   target?: Target;
   origin?: string;
@@ -17,14 +11,17 @@ interface CaptureOptions {
 async function capture(
   tabId: number,
   options: CaptureOptions,
-): Promise<Frame | undefined> {
+): Promise<Screenshot | undefined> {
   const measure = (): Promise<FrameLayout | null> =>
     chrome.tabs.sendMessage(tabId, {
       type: "measureFrame",
       ...options,
     });
   const before = await measure();
-  if (!before?.stamp || (options.origin && before.origin !== options.origin))
+  if (
+    !before?.documentId ||
+    (options.origin && before.origin !== options.origin)
+  )
     return;
   const shot = (await chrome.debugger.sendCommand(
     { tabId },
@@ -62,25 +59,22 @@ async function capture(
       reader.onerror = reject;
       reader.readAsDataURL(blob);
     });
-    return { data, layout: before };
+    return { data, width, height, target: before.target };
   } finally {
     bitmap.close();
   }
-}
-
-function evidence(frame: Frame, target?: Box): Screenshot {
-  const { width, height } = frame.layout;
-  return { data: frame.data, width, height, target };
 }
 
 export async function runScreenshot(
   tab: number,
   options: CaptureOptions,
 ): Promise<Screenshot> {
+  if (options.privateText)
+    return { reason: "Screenshot withheld because an earlier typed value was excluded from saved recordings and exports." };
   try {
     await chrome.tabs.sendMessage(tab, { type: "captureMode", hidden: true });
     const frame = await capture(tab, options);
-    if (frame) return evidence(frame, frame.layout.target);
+    if (frame) return frame;
   } catch {
     /* A closed or navigating tab has no dependable image. */
   } finally {
@@ -88,63 +82,8 @@ export async function runScreenshot(
       .sendMessage(tab, { type: "captureMode", hidden: false })
       .catch(() => {});
   }
-  return unavailable();
-}
-
-// Keep the most recent sanitized view from before a user's click. A navigation
-// can destroy the document before the worker receives the click event.
-export function recordingCamera(tabId: number) {
-  let latest: Frame | undefined;
-  const pressed = new Map<string, Screenshot>();
-  let pending: Promise<void> | undefined;
-  let closed = false;
-  function refresh() {
-    if (!pending && !closed) {
-      pending = capture(tabId, { recording: true })
-        .then((frame) => {
-          if (!closed) latest = frame;
-        })
-        .catch(() => {
-          latest = undefined;
-        })
-        .finally(() => {
-          pending = undefined;
-        });
-    }
-    return pending;
-  }
-  function matching(point: FramePoint | undefined): Screenshot | undefined {
-    if (
-      point &&
-      latest?.layout.stamp === point.stamp &&
-      JSON.stringify(latest.layout.targets[point.id]) ===
-        JSON.stringify(point.box)
-    )
-      return evidence(latest, point.box);
-  }
-  const timer = setInterval(refresh, 700);
   return {
-    tabId,
-    refresh,
-    remember(point: FramePoint) {
-      const shot = matching(point);
-      if (!shot) return;
-      if (pressed.size >= 3) pressed.delete(pressed.keys().next().value!);
-      pressed.set(JSON.stringify(point), shot);
-    },
-    async at(point: FramePoint, currentPoint: FramePoint): Promise<Screenshot> {
-      const saved =
-        pressed.get(JSON.stringify(point)) ??
-        matching(point) ??
-        matching(currentPoint);
-      if (saved) return saved;
-      await refresh();
-      return matching(currentPoint) ?? unavailable();
-    },
-    close() {
-      closed = true;
-      clearInterval(timer);
-      latest = undefined;
-    },
+    reason:
+      "The view changed, was unavailable, or contained a visible credential.",
   };
 }

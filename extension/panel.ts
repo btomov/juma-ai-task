@@ -72,7 +72,7 @@ async function render() {
       title.textContent = summary(s);
       const note = document.createElement("div");
       note.textContent = verification(s, steps);
-      item.append(title, note, preview(s.screenshot));
+      item.append(title, note);
       if (s.input?.example !== undefined) {
         const label = document.createElement("label");
         label.className = "choice";
@@ -80,14 +80,6 @@ async function render() {
         box.type = "checkbox";
         box.checked = true;
         box.value = String(i);
-        box.onchange = () => {
-          const first = el("check").querySelector<HTMLInputElement>("input:not(:checked)");
-          Array.from(el("check").children).forEach((row, index) => {
-            const shot = first && index >= Number(first.value)
-              ? { reason: "Image withheld with this input." } : steps[index].screenshot;
-            row.querySelector("details")?.replaceWith(preview(shot));
-          });
-        };
         label.append(box, " Keep example value “" + s.input.example + "”");
         item.append(label);
       } else if (s.action === "fill") item.append("Input value withheld");
@@ -247,7 +239,11 @@ el("save").onclick = () =>
       (box) => Number(box.value),
     ),
   });
-chrome.storage.onChanged.addListener(render);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && Object.entries(changes).some(([key, change]) =>
+    key.startsWith("run_") && change.newValue === undefined)) listedRun = "";
+  void render();
+});
 window.addEventListener("focus", () => tabs().then(render));
 tabs().then(render);
 void chrome.runtime.sendMessage({ type: "connect" }).catch(() => {});

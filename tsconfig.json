@@ -4,5 +4,5 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"], "strict": true, "skipLibCheck": true,
     "resolveJsonModule": true, "noEmit": true
   },
-  "include": ["extension", "server", "shared.ts"]
+  "include": ["extension", "server", "shared.ts", "viewer/main.ts"]
 }

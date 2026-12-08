@@ -515,8 +515,11 @@ export async function replay(
     if (failed) {
       if (!failed.screenshot && tab && !signal.aborted && !interruption)
         failed.screenshot = await runScreenshot(tab, {
-          privateText: steps.some((s) => s.action === "fill" && s.input?.example === undefined),
+          // Every action gets a screenshot before it starts. A missing one here
+          // means this step failed before it could type anything.
+          privateText: steps.slice(0, result.verifiedSteps).some((s) => s.action === "fill" && s.input?.example === undefined),
           origin: steps[result.verifiedSteps].before.origin,
+          target: steps[result.verifiedSteps].target,
         });
       failed.outcome = "stopped";
       failed.detail = result.reason;

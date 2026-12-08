@@ -42,5 +42,11 @@ export async function buildTestBundles() {
   return outdir;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href)
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await buildBundles("dist", [39271, 39272]);
+  await build({
+    entryPoints: ["viewer/main.ts"], outfile: "dist/viewer/viewer.js", bundle: true,
+    target: "es2022", define: { __BRIDGE_PORTS__: "[]" },
+  });
+  await Promise.all(["index.html", "viewer.css"].map(name => cp("viewer/" + name, "dist/viewer/" + name)));
+}

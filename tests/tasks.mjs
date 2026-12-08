@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { buildTestBundles } from "../scripts/build.mjs";
 import { chromium } from "playwright";
@@ -84,7 +85,7 @@ try {
     async () => (await chrome.storage.local.get("recordings")).recordings,
   );
   assert.equal(book.steps.length, 5, "expected one fill despite field replacement: " + book.steps.map((s) => s.action).join(", "));
-  if (!agent) assert.ok(book.steps.every((s) => s.screenshot?.reason), "withholding at Save drops affected images");
+  assert.ok(book.steps.every((s) => !s.screenshot), "recordings are text-only");
   assert.equal(book.steps[0].target.label, "Book title");
   assert.ok(!JSON.stringify(book).includes("Solar System"));
 
@@ -100,6 +101,31 @@ try {
     assert.equal(query.get("format"), "Paperback");
     await tab.getByText("Available", { exact: true }).waitFor();
     await tab.close();
+  }
+  assert.equal(book.steps[0].target.scope, "", "a suggestion heading cannot name the fieldset");
+  if (!agent) {
+    // Older versions saved a suggestion as the scope of both the box and submit button.
+    const legacy = structuredClone(book);
+    const scope = createHash("sha256").update("Solar System").digest("hex");
+    const fill = legacy.steps[0].target;
+    // The fixture replaces this input during recording. Restore its original stable id
+    // to model an old recording with independently identifiable textbox evidence.
+    fill.id = createHash("sha256").update("q").digest("hex");
+    delete fill.strictScope;
+    delete legacy.steps[3].target.strictScope;
+    fill.scope = legacy.steps[3].target.scope = scope;
+    await worker.evaluate((task) => chrome.storage.local.set({ recordings: [task] }), legacy);
+    const replay = await run("Find a book", "", "bookFixture", "Milky Way");
+    assert.equal(replay.result.outcome, "passed", replay.result.reason);
+    await replay.tab.close();
+    await worker.evaluate((task) => chrome.storage.local.set({ recordings: [task] }), book);
+
+    const missing = await run("Find a book", "no-field", "bookFixture", "Milky Way");
+    assert.equal(missing.result.verifiedSteps, 0);
+    assert.match(missing.result.reason, /could not find “Book title”/i);
+    assert.ok(missing.result.steps[0].screenshot.imageId, "failure before typing must retain the safe page image");
+    assert.deepEqual(missing.result.inputs, {});
+    await missing.tab.close();
   }
   for (const [mode, reason] of [
     ["ambiguous", /ambiguous target: 2 controls match “Search”/i],
@@ -129,6 +155,7 @@ try {
   const archive = JSON.parse(await readFile(await file.path(), "utf8"));
   assert.equal(archive.recording.id, book.id, "deleting a recording must preserve its run history");
   assert.deepEqual(archive.run.inputs, {});
+  assert.ok(archive.run.steps[1].screenshot.reason.includes("excluded from saved recordings"));
   assert.equal(archive.run.steps[3].outcome, "stopped");
   assert.equal(archive.run.steps[4].outcome, "pending");
   assert.ok(!JSON.stringify(archive).includes("Milky Way"));

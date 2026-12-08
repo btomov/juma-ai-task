@@ -39,10 +39,13 @@ const secretField = new RegExp(
 export function sensitiveField(label: string) {
   return secretField.test(label.replace(/([a-z])([A-Z])/g, "$1 $2"));
 }
-export function sensitiveValue(value: string) {
-  return /(?:-----BEGIN .*PRIVATE KEY|\b(?:sk[-_]|gh[pousr]_|AKIA)[A-Za-z0-9_-]{10,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+|[a-zA-Z0-9_+/=-]{36,})/.test(
+export function credentialValue(value: string) {
+  return /(?:-----BEGIN .*PRIVATE KEY|\b(?:sk[-_]|gh[pousr]_|AKIA)[A-Za-z0-9_-]{10,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+)/.test(
     value,
   );
+}
+export function sensitiveValue(value: string) {
+  return credentialValue(value) || /[a-zA-Z0-9_+/=-]{36,}/.test(value);
 }
 export const targetKey = (t: Target) =>
   JSON.stringify([t.role, t.name, t.id, t.testId, t.scope]);
