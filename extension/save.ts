@@ -73,6 +73,8 @@ export function toTask(draft: Draft, name: string, withheld: number[]): Task {
       before: { origin, pathDigest, landmarks: [] },
       target: { ...step.target, label: scrub(step.target.label) },
     };
+    if (saved.screenshot && withheld.some(index => index <= i))
+      saved.screenshot = { reason: "Screenshot withheld after its input was excluded at review." };
     const check = saved.check;
     if (check?.kind === "appearance")
       saved.check = {

@@ -48,7 +48,7 @@ export interface State {
   property: string;
   value: string;
 }
-// A typed value the page may echo. Only its digest crosses into the page.
+// Hashed evidence for matching input echoes in action checks.
 export type KnownInput = {
   digest: string;
   words: number;

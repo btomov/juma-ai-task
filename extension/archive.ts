@@ -24,7 +24,20 @@ export function storeImages(
   }
 }
 
-async function embedImages(steps: Illustrated[]) {
+// Keep draft image bytes outside the smaller session-storage quota.
+export async function stageImage(shot: Screenshot): Promise<Screenshot> {
+  if (!("data" in shot)) return shot;
+  const { data, ...geometry } = shot;
+  const imageId = "draft_image_" + crypto.randomUUID();
+  try {
+    await chrome.storage.local.set({ [imageId]: data });
+    return { ...geometry, imageId };
+  } catch {
+    return { reason: "Chrome could not store this recording image." };
+  }
+}
+
+export async function embedImages(steps: Illustrated[]) {
   const keys = steps.flatMap(({ screenshot }) =>
     screenshot && "imageId" in screenshot ? [screenshot.imageId] : [],
   );

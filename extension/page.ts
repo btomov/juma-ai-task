@@ -83,7 +83,7 @@ function install() {
 
   const handlers: Record<string, (msg: Message) => unknown> = {
     arm: (msg) => {
-      recorder.arm({ share: !!msg.share, inputs: msg.inputs });
+      recorder.arm({ share: !!msg.share, inputs: msg.inputs, cameraToken: msg.cameraToken, values: msg.values });
     },
     disarm: () => recorder.disarm(),
     flush: () => {

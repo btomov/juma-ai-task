@@ -85,7 +85,37 @@ try {
     async () => (await chrome.storage.local.get("recordings")).recordings,
   );
   assert.equal(book.steps.length, 5, "expected one fill despite field replacement: " + book.steps.map((s) => s.action).join(", "));
-  assert.ok(book.steps.every((s) => !s.screenshot), "recordings are text-only");
+  if (agent) {
+    for (const step of book.steps)
+      assert.ok(step.screenshot?.imageId && step.screenshot.target, step.action + ": " + step.screenshot?.reason);
+    // The Search button belongs to the source document; the destination has a different canvas color.
+    // The excluded title also appears in the destination heading, including after navigation.
+    const echo = await page.locator("h1").evaluate(h => {
+      const range = document.createRange();
+      range.setStart(h.firstChild, h.textContent.indexOf("Solar System"));
+      range.setEndAfter(h.firstChild);
+      const b = range.getBoundingClientRect();
+      return [b.x + b.width / 2, b.y + b.height / 2];
+    });
+    const pixels = await panel.evaluate(async ({ shots, echo }) => {
+      const samples = [];
+      for (const [i, shot] of shots.entries()) {
+        const image = new Image();
+        image.src = (await chrome.storage.local.get(shot.imageId))[shot.imageId];
+        await image.decode();
+        const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const [x, y] = i === 2 ? echo : [2, 2];
+        samples.push([...ctx.getImageData(x * image.width / shot.width, y * image.height / shot.height, 1, 1).data]);
+      }
+      return samples;
+    }, { shots: [book.steps[3].screenshot, book.steps[4].screenshot, book.steps[4].screenshot], echo });
+    for (const [i, color] of [[0, [238, 248, 255]], [1, [255, 242, 220]], [2, [184, 194, 192]]])
+      assert.ok(color.every((v, j) => Math.abs(v - pixels[i][j]) < 7), JSON.stringify(pixels));
+  } else {
+    assert.ok(book.steps.every(s => s.screenshot?.reason?.includes("excluded at review")));
+  }
+  assert.ok(!(await worker.evaluate(() => chrome.storage.local.getKeys())).some(k => k.startsWith("draft_image_")));
   assert.equal(book.steps[0].target.label, "Book title");
   assert.ok(!JSON.stringify(book).includes("Solar System"));
 
@@ -221,13 +251,19 @@ try {
     await panel.getByRole("button", { name: "Start recording" }).click();
     await panel.getByRole("button", { name: "Review recording" }).waitFor();
     await page.getByLabel("Book title").focus();
+    await page.getByLabel("In stock").check();
+    await panel.waitForFunction(async () => (await chrome.storage.local.getKeys()).some(k => k.startsWith("draft_image_")));
+    await page.getByLabel("Book title").focus();
     const testKey = "ghp_fixtureExample123456";
     await page.keyboard.insertText(testKey);
     await page.getByLabel("Format").focus();
     await panel.getByText(/Sensitive value found/).waitFor();
     const { draft } = await worker.evaluate(() => chrome.storage.session.get("draft"));
-    assert.deepEqual(draft.steps, [], "a key-shaped input cannot become a recorded step");
+    assert.deepEqual(draft.steps.map(s => s.action), ["click"], "a key-shaped input cannot become a recorded step");
     assert.ok(!JSON.stringify(draft).includes(testKey));
+    await panel.locator("#discard").click();
+    await panel.locator("#record").waitFor();
+    assert.ok(!(await worker.evaluate(() => chrome.storage.local.getKeys())).some(k => k.startsWith("draft_image_")));
   }
 } finally {
   await agent?.client.close();

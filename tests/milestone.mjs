@@ -67,7 +67,9 @@ try {
   assert.equal(recording.kind, "recording");
   assert.equal(recording.version, 1);
   assert.equal(recording.recording.start, start);
-  assert.equal(recording.recording.steps[0].screenshot, undefined);
+  const recordedShot = recording.recording.steps[0].screenshot;
+  assert.ok(recordedShot?.data?.startsWith("data:image/webp;base64,"), recordedShot?.reason);
+  assert.ok(recordedShot.target?.[2] > 0, "the recorded image must highlight the clicked control");
   const [{ id }] = await worker.evaluate(
     async () => (await chrome.storage.local.get("recordings")).recordings,
   );

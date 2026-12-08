@@ -11,9 +11,17 @@ import {
   valueOf,
 } from "./dom";
 import { digest, knownInput, sensitiveValue, variants } from "./evidence";
+import { measureFrame, type FrameLayout } from "./frame";
 import { snapshot } from "./observe";
 
-type Arm = { share: boolean; inputs?: KnownInput[] };
+type Arm = { share: boolean; inputs?: KnownInput[]; cameraToken?: string; values?: string[] };
+
+// The recording debugger takes the compositor image at this exact instruction.
+// Keep the request as an argument in the extension's isolated world.
+function pauseForStepImage(request: { token: string; id: string; layout: FrameLayout }) {
+  debugger;
+  return request.id;
+}
 type Pressed = { el: Element; initial: State | null };
 
 const SIGN_IN = "Sign in before recording. This step was not recorded.";
@@ -21,6 +29,8 @@ const SIGN_IN = "Sign in before recording. This step was not recorded.";
 export function createRecorder(send: (message: object) => void) {
   let armed = false;
   let share = false;
+  let cameraToken: string | undefined;
+  let values = new Set<string>();
   let inputs: KnownInput[] = [];
   let editing: Element | undefined;
   let previous: Element | undefined;
@@ -54,16 +64,35 @@ export function createRecorder(send: (message: object) => void) {
       );
 
   function fail(reason: string) {
+    values.clear();
     armed = false;
     editing = undefined;
     send({ type: "unsupported", reason });
   }
+
+  function stepImage(el: Element): { frameId?: string; screenshot?: Step["screenshot"] } {
+    if (!cameraToken) return {};
+    try {
+      const known = [...values];
+      const measure = () => measureFrame(undefined, undefined, share ? [] : known, share ? known : [], el);
+      const layout = measure();
+      if ("reason" in layout) return { screenshot: layout };
+      const frameId = pauseForStepImage({ token: cameraToken, id: crypto.randomUUID(), layout });
+      if (JSON.stringify(measure()) !== JSON.stringify(layout))
+        return { frameId, screenshot: { reason: "The page changed while the recording image was captured." } };
+      return { frameId };
+    } catch {
+      return { screenshot: { reason: "The recording viewport could not be measured." } };
+    }
+  }
+  let fillImages = new WeakMap<Element, ReturnType<typeof stepImage>>();
 
   function capture(
     el: Element,
     action: Step["action"],
     extra: Partial<Step> = {},
     replacesPrevious = false,
+    typedValue?: string,
   ) {
     const step: Step = {
       target: describe(el, inputs),
@@ -73,7 +102,13 @@ export function createRecorder(send: (message: object) => void) {
       ...extra,
     };
     const previousState = previous?.isConnected ? state(previous) : null;
-    send({ type: "captured", step, replacesPrevious, previousState });
+    if (typedValue) values.add(typedValue);
+    const prepared = action === "fill" ? fillImages.get(el) : undefined;
+    const image = replacesPrevious ? {} : prepared ?? stepImage(el);
+    if (action === "fill") fillImages.delete(el);
+    if (image.screenshot) step.screenshot = image.screenshot;
+    const frameId = image.frameId;
+    send({ type: "captured", step, frameId, typedValue, replacesPrevious, previousState });
     previous = el;
     if (action !== "fill") lastFill = undefined;
   }
@@ -103,7 +138,7 @@ export function createRecorder(send: (message: object) => void) {
       echo: known.digest,
       ...(share ? { example: value } : {}),
     };
-    capture(el, "fill", { input, check: { kind: "value" } }, replaces);
+    capture(el, "fill", { input, check: { kind: "value" } }, replaces, value);
     // Added after capture: a step's evidence only knows inputs typed before it.
     if (replaces) inputs[inputs.length - 1] = known;
     else inputs.push(known);
@@ -188,6 +223,18 @@ export function createRecorder(send: (message: object) => void) {
       },
       true,
     );
+  // A page may replace a search field in the middle of typing. Take its image
+  // before the edit so focus transfer and subsequent keystrokes can complete.
+  listen("beforeinput", (e) => {
+    const el = control(e);
+    if (!el?.matches(fields) || sensitive(el) || fillImages.has(el)) return;
+    if (editing && !editing.isConnected && keyOf(editing) === keyOf(el)) {
+      const first = fillImages.get(editing);
+      if (first) { fillImages.set(el, first); return; }
+    }
+    if (lastFill && !lastFill.el.isConnected && lastFill.key === keyOf(el)) return;
+    fillImages.set(el, stepImage(el));
+  });
   listen("input", onInput);
   listen("pointerdown", onPointerDown);
   listen("change", onChange);
@@ -198,16 +245,23 @@ export function createRecorder(send: (message: object) => void) {
 
   return {
     arm(options: Arm) {
+      if (armed && cameraToken === options.cameraToken) return;
+      fillImages = new WeakMap();
       previous = editing = lastFill = pressed = undefined;
       share = options.share;
+      cameraToken = options.cameraToken;
+      values = new Set(options.values);
       inputs = options.inputs ?? [];
       armed = true;
     },
     disarm() {
+      values.clear();
+      cameraToken = undefined;
       armed = false;
     },
     flush() {
       flush();
+      values.clear();
       armed = false;
     },
     inputs: () => inputs,

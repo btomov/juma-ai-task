@@ -1,5 +1,5 @@
 import type { Screenshot, Target } from "../shared";
-import type { FrameMeasurement } from "./frame";
+import type { FrameLayout, FrameMeasurement } from "./frame";
 
 interface CaptureOptions {
   excludedValues: string[];
@@ -25,6 +25,14 @@ async function capture(
     (options.origin && before.origin !== options.origin)
   )
     return;
+  const png = await capturePixels(tabId);
+  const after = await measure();
+  if (after && "reason" in after) return after;
+  if (JSON.stringify(before) !== JSON.stringify(after)) return;
+  return maskScreenshot(png, before);
+}
+
+export async function capturePixels(tabId: number) {
   const shot = (await chrome.debugger.sendCommand(
     { tabId },
     "Page.captureScreenshot",
@@ -33,13 +41,14 @@ async function capture(
       captureBeyondViewport: false,
     },
   )) as { data: string };
-  const after = await measure();
-  if (after && "reason" in after) return after;
-  if (JSON.stringify(before) !== JSON.stringify(after)) return;
-  const sourceImage = await fetch("data:image/png;base64," + shot.data);
+  return shot.data;
+}
+
+export async function maskScreenshot(png: string, layout: FrameLayout): Promise<Screenshot> {
+  const sourceImage = await fetch("data:image/png;base64," + png);
   const bitmap = await createImageBitmap(await sourceImage.blob());
   try {
-    const { width, height, masks } = before;
+    const { width, height, masks } = layout;
     const source = new OffscreenCanvas(bitmap.width, bitmap.height);
     const ctx = source.getContext("2d")!;
     ctx.drawImage(bitmap, 0, 0);
@@ -66,7 +75,7 @@ async function capture(
       reader.onerror = reject;
       reader.readAsDataURL(blob);
     });
-    return { data, width, height, target: before.target };
+    return { data, width, height, target: layout.target };
   } finally {
     bitmap.close();
   }

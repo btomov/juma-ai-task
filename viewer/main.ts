@@ -99,7 +99,7 @@ function showImage(shot: Screenshot | undefined, state: string) {
       : shot && "reason" in shot
         ? shot.reason
         : state === "recorded"
-          ? "Replay this recording to capture a screenshot."
+          ? "This recording has no saved screenshot for this step."
           : "No screenshot is available.";
   if (
     !shot ||

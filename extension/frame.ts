@@ -100,6 +100,7 @@ export function measureFrame(
   overlay?: Element,
   excludedValues: string[] = [],
   sharedValues: string[] = [],
+  recordedElement?: Element,
 ): FrameMeasurement {
   if (!document.body || visualViewport?.scale !== 1)
     return { reason: "The page viewport could not be measured." };
@@ -152,8 +153,10 @@ export function measureFrame(
   const reason = inspect(document);
   if (reason) return { reason };
   const found = target && matches(target);
-  const hit =
-    found?.length === 1 ? (proxyLabel(found[0]) ?? found[0]) : undefined;
+  const el = recordedElement ?? (found?.length === 1 ? found[0] : undefined);
+  const hit = el && (proxyLabel(el) ?? el);
+  if (recordedElement && (!hit?.isConnected || !inView(hit.getBoundingClientRect())))
+    return { reason: "The recorded control was outside the visible page." };
   return {
     documentId,
     origin: location.origin,

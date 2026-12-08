@@ -16,7 +16,8 @@ import { sensitiveValue } from "./evidence";
 import { ask, inject, replay } from "./runner";
 import { startUrl, toTask } from "./save";
 
-import { saveRun, withArchiveLock } from "./archive";
+import { cameraState, startCamera, stopCamera, takeFrame } from "./recording-camera";
+import { embedImages, stageImage, storeImages, saveRun, withArchiveLock } from "./archive";
 
 const local = chrome.storage.local;
 const session = chrome.storage.session;
@@ -119,8 +120,36 @@ const knownInputs = (d: Draft): KnownInput[] =>
   );
 const recording = (d: Draft | undefined, tabId?: number): d is Draft =>
   !!d && d.tabId === tabId && !d.reviewed && !d.issue;
-const arm = (d: Draft) =>
-  ask(d.tabId, "arm", { share: d.share, inputs: knownInputs(d) });
+const arm = (d: Draft) => {
+  const camera = cameraState(d.tabId);
+  return ask(d.tabId, "arm", {
+    share: d.share, inputs: knownInputs(d), cameraToken: camera?.token, values: [...(camera?.values ?? [])],
+  });
+};
+
+// Draft observations stay in session storage. Large, already-masked images
+// have temporary local keys until Save publishes the permanent recording.
+async function clearDraftImages() {
+  const keys = typeof local.getKeys === "function" ? await local.getKeys() : Object.keys(await local.get(null));
+  const pending = keys.filter(key => key.startsWith("draft_image_"));
+  if (pending.length) await local.remove(pending);
+}
+
+chrome.runtime.onStartup.addListener(() => {
+  void enqueue(async () => { if (!await draft()) await clearDraftImages(); });
+});
+chrome.debugger.onDetach.addListener(({ tabId }) => {
+  if (tabId === undefined || !cameraState(tabId)) return;
+  void stopCamera();
+  void enqueue(async () => {
+    const current = await draft();
+    if (!current || current.tabId !== tabId || current.reviewed) return;
+    await ask(tabId, "disarm").catch(() => {});
+    current.issue = "Recording was interrupted when Chrome ended the debugging session.";
+    await session.set({ draft: current });
+    await stopRecorderScript();
+  });
+});
 
 chrome.webNavigation.onCommitted.addListener(async (event) => {
   if (event.frameId === 0 && recording(await draft(), event.tabId))
@@ -153,6 +182,7 @@ function addStep(d: Draft, msg: Message) {
 async function fromPage(msg: Message, tab: chrome.tabs.Tab) {
   if (msg.type === "stopRun" && tab.id === runTab) return queue.stop();
   if (msg.type === "documentReady") {
+    await writes;
     const current = await draft();
     if (recording(current, tab.id)) await arm(current);
     return;
@@ -162,7 +192,22 @@ async function fromPage(msg: Message, tab: chrome.tabs.Tab) {
     if (!recording(current, tab.id)) return;
     if (msg.type === "unsupported")
       current.issue = msg.reason || "Unsupported interaction.";
-    if (msg.type === "captured") addStep(current, msg);
+    if (msg.type === "captured") {
+      const shot = await takeFrame(msg.frameId);
+      const last = current.steps.at(-1);
+      const old = msg.replacesPrevious && last?.action === "fill" ? last.screenshot : undefined;
+      addStep(current, msg);
+      if (!current.issue) {
+        const step = current.steps.at(-1)!;
+        if (typeof msg.typedValue === "string")
+          cameraState(current.tabId)?.values.add(msg.typedValue);
+        step.screenshot = await stageImage(old ?? step.screenshot ?? shot);
+      }
+    }
+    if (current.issue) {
+      await stopCamera();
+      await ask(current.tabId, "disarm").catch(() => {});
+    }
     await session.set({ draft: current });
   });
 }
@@ -186,11 +231,14 @@ async function fromPanel(msg: Message) {
           share: !!msg.share,
         };
         try {
+          await clearDraftImages();
+          await startCamera(msg.tabId);
           await startRecorderScript();
           await inject(msg.tabId);
           await arm(fresh);
           await session.set({ draft: fresh });
         } catch (e) {
+          await stopCamera();
           await ask(msg.tabId, "disarm").catch(() => {});
           await stopRecorderScript();
           throw e;
@@ -212,11 +260,12 @@ async function fromPanel(msg: Message) {
         const probe = await ask(d.tabId, "probe", { target: last.target });
         last.check = inferStep(d.steps, after, probe.state);
         d.reviewed = true;
+        await stopCamera();
         await session.set({ draft: d });
         await stopRecorderScript();
       });
     }
-    case "save": {
+    case "save": return enqueue(async () => {
       const current = await draft();
       const unchecked = current?.steps.some((s) => !s.check);
       if (!current?.reviewed || current.issue || unchecked)
@@ -232,17 +281,23 @@ async function fromPanel(msg: Message) {
         throw Error("Use a description without secrets.");
       if (description) task.description = description;
       await withArchiveLock(async () => {
-        await local.set({ recordings: [...await library(), task] });
+        await embedImages(task.steps.filter(s => s.screenshot));
+        const entries = { recordings: [...await library(), task] };
+        storeImages(task.steps, entries, "recording_" + task.id);
+        await local.set(entries);
       });
+      await clearDraftImages();
       await session.remove("draft");
       return bridge.publish();
-    }
-    case "discard": {
+    });
+    case "discard": return enqueue(async () => {
       const d = await draft();
       if (d) await ask(d.tabId, "disarm").catch(() => {});
+      await stopCamera();
+      await clearDraftImages();
       await session.remove("draft");
       return stopRecorderScript();
-    }
+    });
     case "delete": return withArchiveLock(async () => {
       const tasks = await library();
       const removed = tasks.find((r) => r.id === msg.id);

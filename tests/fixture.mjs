@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 //   redraw     the Search button is replaced and moved when hovered
 //   ambiguous  a second, identical Search button appears
 //   unverified submitting does nothing
-const books = `<!doctype html><meta charset="utf-8"><title>Book search</title><main>
+const books = `<!doctype html><meta charset="utf-8"><title>Book search</title><style>body{background:#eef8ff}</style><main>
 <h1>Book search</h1><form action="/results"><fieldset>
 <label for="q">Book title</label><input id="q" name="q" type="search" required>
 <label for="format">Format</label><select id="format" name="format"><option>Any</option><option>Paperback</option><option>Hardcover</option></select>
@@ -30,7 +30,7 @@ if(modes.includes("redraw"))btn.onmouseenter=()=>{const fresh=btn.cloneNode(true
 if(modes.includes("unverified"))document.querySelector("form").onsubmit=e=>e.preventDefault();
 </script>`;
 
-const results = `<!doctype html><meta charset="utf-8"><title>Book results</title><main>
+const results = `<!doctype html><meta charset="utf-8"><title>Book results</title><style>body{background:#fff2dc}</style><main>
 <h1></h1><p></p><button onclick="document.querySelector('[role=status]').hidden=false">Details</button><span role="status" hidden>Available</span><script>const q=new URLSearchParams(location.search);
 document.querySelector("h1").textContent="Results for "+q.get("q");
 document.querySelector("p").textContent=q.get("format")+(q.has("stock")?" · In stock":"");</script></main>`;
