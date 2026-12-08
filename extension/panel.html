@@ -40,7 +40,12 @@
         <p role="alert" id="error"></p>
       </section>
       <section>
-        <h2>Library</h2>
+        <div class="library-heading">
+          <h2>Library</h2>
+          <button type="button" class="secondary" id="import">Import files</button>
+          <input type="file" id="import-files" accept=".json,application/json" multiple hidden>
+        </div>
+        <p id="import-status" aria-live="polite"></p>
         <label for="step-delay">Pause between steps</label>
         <select id="step-delay"></select>
         <div id="library"></div>

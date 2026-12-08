@@ -1,3 +1,4 @@
+import { importArchive } from "./import";
 import { preview } from "./preview";
 import { downloadArchive } from "./archive";
 import {
@@ -38,15 +39,24 @@ async function tabs() {
   );
   if (items.some((t) => String(t.id) === old)) tabSelect.value = old;
 }
+let renderVersion = 0;
 async function render() {
+  const version = ++renderVersion;
   const [{ draft, running }, saved] = await Promise.all([
     chrome.storage.session.get(["draft", "running"]),
     chrome.storage.local.get(["recordings", "lastRun", "stepDelayMs"]),
   ]);
+  const last = saved.lastRun as Result | undefined;
+  let displayedRun = last;
+  if (last && selection?.head === last.runId && selection.id !== last.runId) {
+    const key = "run_" + selection.id;
+    const savedRun = (await chrome.storage.local.get(key))[key] as Result | undefined;
+    displayedRun = savedRun ?? last;
+  }
+  if (version !== renderVersion) return;
   pace.value = String(manualStepDelay(saved.stepDelayMs));
   pace.disabled = !!running;
   const recordings = ((saved.recordings ?? []) as unknown[]).filter(isTask);
-  const lastRun = saved.lastRun as Result | undefined;
   const d = draft as Draft | undefined;
   el("setup").hidden = !!d;
   el("capture").hidden = !d;
@@ -141,34 +151,39 @@ async function render() {
     row.append(label, run, saveFile, remove);
     el("library").append(row);
   }
-  el("activity").hidden = !running && !lastRun;
+  el("activity").hidden = !running && !displayedRun;
   el("stop").hidden = !running;
-  el("run-exports").hidden = !!running || !lastRun;
-  if (!running && lastRun) void listRuns(lastRun).catch(() => {
+  el("run-exports").hidden = !!running || !displayedRun;
+  if (!running && last) void listRuns(last).catch(() => {
     listedRun = "";
     el("error").textContent = "Could not read the run history.";
   });
   el("outcomes").replaceChildren();
-  if (!running && lastRun?.steps)
-    for (const [index, step] of lastRun.steps.entries()) {
+  if (!running && displayedRun?.steps)
+    for (const [index, step] of displayedRun.steps.entries()) {
       const row = document.createElement("li");
       row.textContent = step.action + " · " + step.outcome;
-      if (lastRun.recording?.steps[index]?.action === "fill") {
+      if (displayedRun.recording?.steps[index]?.action === "fill") {
         const input = document.createElement("div");
-        input.textContent = lastRun.inputs?.[index] === undefined
-          ? "Input value withheld" : "Input · " + lastRun.inputs[index];
+        input.textContent = displayedRun.inputs?.[index] === undefined
+          ? "Input value withheld" : "Input · " + displayedRun.inputs[index];
         row.append(input);
       }
-      if (step.outcome !== "pending") row.append(preview(step.screenshot, lastRun.runId, index));
+      if (step.outcome !== "pending") row.append(preview(step.screenshot, displayedRun.runId, index));
       el("outcomes").append(row);
     }
   el("status").textContent = running
     ? "Running " + running + "…"
-    : lastRun
-      ? lastRun.outcome.toUpperCase() + " · " + lastRun.reason
+    : displayedRun
+      ? displayedRun.outcome.toUpperCase() + " · " + displayedRun.reason
       : "";
 }
 const runSelect = el("saved-runs") as HTMLSelectElement;
+let selection: { head: string; id: string } | undefined;
+runSelect.onchange = () => {
+  selection = { head: listedRun, id: runSelect.value };
+  void render();
+};
 let listedRun = "";
 async function listRuns(last: Result) {
   if (listedRun === last.runId) return;
@@ -185,6 +200,8 @@ async function listRuns(last: Result) {
     const time = r.startedAt ? new Date(r.startedAt).toLocaleString() : r.runId.slice(0, 8);
     return new Option((r.recording?.name ?? "Run") + " · " + r.outcome + " · " + time, r.runId);
   }));
+  if (selection?.head === last.runId && previous.some(r => r.runId === selection!.id))
+    runSelect.value = selection.id;
   exportButton.disabled = false;
 }
 async function exportFile(task?: Task, result?: Result) {
@@ -202,6 +219,29 @@ el("export-run").onclick = async () => {
   if (!run) return;
   const source = (saved.recordings as Task[] | undefined)?.find((r) => r.id === run.recordingId);
   await exportFile(source, run);
+};
+const picker = el("import-files") as HTMLInputElement;
+const importButton = el("import") as HTMLButtonElement;
+importButton.onclick = () => picker.click();
+picker.onchange = async () => {
+  const files = Array.from(picker.files ?? []);
+  picker.value = "";
+  if (!files.length) return;
+  importButton.disabled = true;
+  const status = el("import-status");
+  status.textContent = "Importing…";
+  const results: string[] = [];
+  try {
+    for (const file of files) {
+      try {
+        results.push(file.name + " — " + await importArchive(file));
+      } catch (e) {
+        results.push(file.name + " — " + (e instanceof Error ? e.message : "Import failed."));
+      }
+    }
+    status.textContent = results.join("\n");
+    await render();
+  } finally { importButton.disabled = false; }
 };
 function closeInputs() {
   el("parameters").hidden = true;

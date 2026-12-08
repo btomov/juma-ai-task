@@ -84,6 +84,21 @@ try {
       [id],
     );
   }
+  async function importFiles(files, expected) {
+    await panel.locator("#import-files").setInputFiles(files.map(([name, data]) => ({
+      name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)),
+    })));
+    await panel.locator("#import-status").filter({ hasText: expected }).waitFor();
+    await panel.waitForFunction(() => !document.querySelector("#import").disabled);
+  }
+  panel.once("dialog", dialog => dialog.accept());
+  await panel.getByRole("button", { name: "Delete Reveal result" }).click();
+  await panel.getByText("Saved recordings will appear here.").waitFor();
+  await importFiles([["recording.json", recording]], /Imported recording/);
+  await panel.getByText("Reveal result", { exact: true }).waitFor();
+  assert.deepEqual(await exported(panel.getByRole("button", { name: "Export", exact: true })), recording);
+  if (client) assert.deepEqual((await client.listTools()).tools.map(t => t.name), [id]);
+  const archives = [];
   for (const disabled of [false, true]) {
     await page
       .getByLabel("Disable response in fresh tabs")
@@ -124,6 +139,7 @@ try {
         /click reached “Reveal”, but “Revealed” did not appear within 10 seconds/,
       );
     const archive = await exported(panel.getByRole("button", { name: "Export run", exact: true }));
+    archives.push(archive);
     assert.equal(archive.run.runId, result.runId);
     assert.equal(archive.run.outcome, result.outcome);
     assert.equal(archive.recording.id, id);
@@ -157,6 +173,26 @@ try {
     }
     console.log(result.outcome, "·", result.reason);
   }
+  // Simulate an empty history. Restore actual downloaded files, including pixels
+  // and a stopped step, then inspect and re-export the earlier selected run.
+  await worker.evaluate(async () => {
+    const keys = await chrome.storage.local.getKeys();
+    await chrome.storage.local.remove(keys.filter(k => /^(?:image_|run_|lastRun$)/.test(k)));
+  });
+  const invalid = structuredClone(archives[0]);
+  invalid.run.runId = "bad";
+  invalid.run.steps[0].screenshot = { imageId: "lastRun", width: 100, height: 100 };
+  await importFiles([
+    ["passed.json", archives[0]], ["invalid.json", invalid], ["stopped.json", archives[1]],
+    ["duplicate.json", archives[1]], ["recording.json", recording],
+  ], /Recording already in Library/);
+  assert.match(await panel.locator("#import-status").textContent(), /Invalid run/);
+  assert.match(await panel.locator("#import-status").textContent(), /Run already in history/);
+  assert.equal(await panel.locator("#saved-runs option").count(), 2);
+  assert.deepEqual(await exported(panel.locator("#export-run")), archives[1]);
+  await panel.locator("#saved-runs").selectOption(archives[0].run.runId);
+  await panel.locator("#status").filter({ hasText: /^PASSED/ }).waitFor();
+  assert.deepEqual(await exported(panel.locator("#export-run")), archives[0]);
   // Secret-shaped text elsewhere on the page withholds the entire frame.
   await page.evaluate(() => {
     localStorage.removeItem("disabled");
@@ -174,6 +210,7 @@ try {
     await chrome.storage.local.set(entries);
   });
   const old = await worker.evaluate(async () => (await chrome.storage.local.get("lastRun")).lastRun.runId);
+  await panel.locator("#saved-runs").selectOption(old);
   await panel.getByRole("button", { name: "Run", exact: true }).click();
   await panel.waitForFunction((id) => document.querySelector("#saved-runs").value !== id, old);
   const privateArchive = await exported(panel.locator("#export-run"));

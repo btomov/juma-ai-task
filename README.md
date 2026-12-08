@@ -13,7 +13,9 @@ Record a task in Chrome, then replay it in a fresh tab with different text input
 
 Sharing typed examples is off by default. Turn it on before recording to prefill the run form. On review, uncheck an individual example to withhold it. The saved run retains values only for parameters whose retention was enabled.
 
-## Review and export
+## Import, review and export
+
+In the extension Library, choose **Import files** and select one or more exported JSON files. A recording becomes runnable and available to connected MCP clients. A run restores its timeline and screenshots in **Run activity**. Use **Saved run** to inspect earlier runs. Existing IDs keep their local copy.
 
 Choose **Export** beside a recording in the Library. The recording file contains the steps, targets, checks and permitted example inputs. After a run, expand **View screenshot** in Run activity and click the image to inspect it in a full tab. The offline viewer also expands screenshots. Switch from **Fit to window** to **100%** or **200%** for detail. Choose a saved run and **Export run** to include the permitted inputs actually used, screenshots, outcomes and stop reason. Chrome retains the newest 20 runs and removes older runs and their images. Export a run to keep it independently of the extension.
 
@@ -27,7 +29,7 @@ Capture takes place in the replay tab while its debugger is already attached. Th
 
 ## Call a recording from an agent
 
-Use Node 22+ and Chrome 120+. After building, reload the unpacked extension and confirm **v0.4.5** in the panel. Keep Chrome open. Existing multi-step recordings acquire tool parameters automatically.
+Use Node 22+ and Chrome 120+. After building, reload the unpacked extension and confirm **v0.4.6** in the panel. Keep Chrome open. Existing multi-step recordings acquire tool parameters automatically.
 
 **Claude Code.** From this repository, register the server once:
 

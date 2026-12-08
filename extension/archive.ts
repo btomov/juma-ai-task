@@ -77,6 +77,19 @@ export async function downloadArchive(task?: Task, result?: Result) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// The panel imports files directly so even image-heavy archives don't have to
+// cross Chrome's runtime message channel. Both writers take the same lock.
+export function withArchiveLock<T>(write: () => Promise<T>) {
+  return navigator.locks.request("show-me-once-archive", write);
+}
+
+export async function saveRun(run: Result) {
+  const entries = { lastRun: run, ["run_" + run.runId]: run };
+  storeImages(run.steps ?? [], entries, "run_" + run.runId);
+  await chrome.storage.local.set(entries);
+  await trimRunHistory(run.runId);
+}
+
 export async function trimRunHistory(latest: string) {
   const local = chrome.storage.local;
   const keys = typeof local.getKeys === "function" ? await local.getKeys() : Object.keys(await local.get(null));

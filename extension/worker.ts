@@ -16,7 +16,7 @@ import { sensitiveValue } from "./evidence";
 import { ask, inject, replay } from "./runner";
 import { startUrl, toTask } from "./save";
 
-import { storeImages, trimRunHistory } from "./archive";
+import { saveRun, withArchiveLock } from "./archive";
 
 const local = chrome.storage.local;
 const session = chrome.storage.session;
@@ -67,10 +67,7 @@ async function execute(
         delay,
         progress,
       );
-      const entries: Record<string, unknown> = { lastRun: result, ["run_" + result.runId]: result };
-      storeImages(result.steps ?? [], entries, result.runId);
-      await local.set(entries);
-      await trimRunHistory(result.runId);
+      await withArchiveLock(() => saveRun(result));
       return result;
     } finally {
       runTab = undefined;
@@ -172,6 +169,8 @@ async function fromPage(msg: Message, tab: chrome.tabs.Tab) {
 
 async function fromPanel(msg: Message) {
   switch (msg.type) {
+    case "libraryChanged":
+      return bridge.publish();
     case "connect":
       bridge.wake();
       return;
@@ -225,7 +224,6 @@ async function fromPanel(msg: Message) {
       const name = String(msg.name).trim().slice(0, 60);
       if (!name) throw Error("Name the recording.");
       if (sensitiveValue(name)) throw Error("Use a name without secrets.");
-      const recordings = await library();
       const task = toTask(current, name, msg.withheld ?? []);
       const description = String(msg.description ?? "")
         .trim()
@@ -233,8 +231,9 @@ async function fromPanel(msg: Message) {
       if (description && sensitiveValue(description))
         throw Error("Use a description without secrets.");
       if (description) task.description = description;
-      recordings.push(task);
-      await local.set({ recordings });
+      await withArchiveLock(async () => {
+        await local.set({ recordings: [...await library(), task] });
+      });
       await session.remove("draft");
       return bridge.publish();
     }
@@ -244,7 +243,7 @@ async function fromPanel(msg: Message) {
       await session.remove("draft");
       return stopRecorderScript();
     }
-    case "delete": {
+    case "delete": return withArchiveLock(async () => {
       const tasks = await library();
       const removed = tasks.find((r) => r.id === msg.id);
       await local.set({ recordings: tasks.filter((r) => r.id !== msg.id) });
@@ -252,7 +251,7 @@ async function fromPanel(msg: Message) {
         screenshot && "imageId" in screenshot ? [screenshot.imageId] : []);
       if (keys?.length) await local.remove(keys);
       return bridge.publish();
-    }
+    });
     case "run": {
       const { stepDelayMs } = await local.get("stepDelayMs");
       return execute(msg.id, msg.values ?? {}, {
