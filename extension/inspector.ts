@@ -1,4 +1,4 @@
-import { enlargeScreenshot } from "../screenshot-view";
+import { enlargeScreenshot } from "../viewer/screenshot-view";
 import type { Result } from "../shared";
 
 async function openStep() {

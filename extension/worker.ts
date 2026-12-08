@@ -1,11 +1,9 @@
 import {
-  isTask,
   manualStepDelay,
   type Draft,
   type KnownInput,
   type Message,
   type Step,
-  type Task,
   type Values,
 } from "../shared";
 import { agentTool } from "../agent-tools";
@@ -15,16 +13,24 @@ import { inferStep } from "./checks";
 import { sensitiveValue } from "./evidence";
 import { ask, inject, replay } from "./runner";
 import { startUrl, toTask } from "./save";
-
-import { cameraState, startCamera, stopCamera, takeFrame } from "./recording-camera";
-import { embedImages, stageImage, storeImages, saveRun, withArchiveLock } from "./archive";
+import {
+  cameraState,
+  startCamera,
+  stopCamera,
+  takeFrame,
+} from "./recording-camera";
+import {
+  embedImages,
+  imageKeys,
+  readRecordings,
+  saveRun,
+  stageImage,
+  storeImages,
+  withArchiveLock,
+} from "./archive";
 
 const local = chrome.storage.local;
 const session = chrome.storage.session;
-const library = async (): Promise<Task[]> =>
-  (((await local.get("recordings")).recordings ?? []) as unknown[]).filter(
-    isTask,
-  );
 const draft = async (): Promise<Draft | undefined> =>
   (await session.get("draft")).draft as Draft | undefined;
 const queue = new RunQueue();
@@ -45,7 +51,7 @@ async function execute(
     await writes;
     if (await draft()) throw Error("Finish the current recording first.");
     // Read again at execution time: a waiting recording may have been deleted.
-    const task = (await library()).find((r) => r.id === id);
+    const task = (await readRecordings()).find((r) => r.id === id);
     if (!task) throw Error("Recording no longer exists.");
     if (
       task.steps.some(
@@ -58,16 +64,12 @@ async function execute(
     controller.signal.throwIfAborted();
     try {
       await session.set({ running: task.name });
-      const result = await replay(
-        task,
-        controller.signal,
-        (tab) => {
-          runTab = tab;
-        },
-        values,
-        delay,
-        progress,
-      );
+      const result = await replay(task, values, {
+        signal: controller.signal,
+        onTab: (tab) => (runTab = tab),
+        stepDelayMs: delay,
+        onProgress: progress,
+      });
       await withArchiveLock(() => saveRun(result));
       return result;
     } finally {
@@ -79,7 +81,9 @@ async function execute(
 
 const bridge = startBridge({
   tools: async () =>
-    (await library()).filter((task) => !sensitiveValue(task.name)).map(agentTool),
+    (await readRecordings())
+      .filter((task) => !sensitiveValue(task.name))
+      .map(agentTool),
   run: (id, values, controller, progress) =>
     execute(id, values, { controller, progress }),
 });
@@ -123,20 +127,26 @@ const recording = (d: Draft | undefined, tabId?: number): d is Draft =>
 const arm = (d: Draft) => {
   const camera = cameraState(d.tabId);
   return ask(d.tabId, "arm", {
-    share: d.share, inputs: knownInputs(d), cameraToken: camera?.token, values: [...(camera?.values ?? [])],
+    share: d.share,
+    inputs: knownInputs(d),
+    cameraToken: camera?.token,
+    values: [...(camera?.values ?? [])],
   });
 };
 
 // Draft observations stay in session storage. Large, already-masked images
 // have temporary local keys until Save publishes the permanent recording.
 async function clearDraftImages() {
-  const keys = typeof local.getKeys === "function" ? await local.getKeys() : Object.keys(await local.get(null));
-  const pending = keys.filter(key => key.startsWith("draft_image_"));
+  const pending = (await local.getKeys()).filter((key) =>
+    key.startsWith("draft_image_"),
+  );
   if (pending.length) await local.remove(pending);
 }
 
 chrome.runtime.onStartup.addListener(() => {
-  void enqueue(async () => { if (!await draft()) await clearDraftImages(); });
+  void enqueue(async () => {
+    if (!(await draft())) await clearDraftImages();
+  });
 });
 chrome.debugger.onDetach.addListener(({ tabId }) => {
   if (tabId === undefined || !cameraState(tabId)) return;
@@ -195,7 +205,10 @@ async function fromPage(msg: Message, tab: chrome.tabs.Tab) {
     if (msg.type === "captured") {
       const shot = await takeFrame(msg.frameId);
       const last = current.steps.at(-1);
-      const old = msg.replacesPrevious && last?.action === "fill" ? last.screenshot : undefined;
+      const old =
+        msg.replacesPrevious && last?.action === "fill"
+          ? last.screenshot
+          : undefined;
       addStep(current, msg);
       if (!current.issue) {
         const step = current.steps.at(-1)!;
@@ -281,8 +294,8 @@ async function fromPanel(msg: Message) {
         throw Error("Use a description without secrets.");
       if (description) task.description = description;
       await withArchiveLock(async () => {
-        await embedImages(task.steps.filter(s => s.screenshot));
-        const entries = { recordings: [...await library(), task] };
+        await embedImages(task.steps.filter((s) => s.screenshot));
+        const entries = { recordings: [...(await readRecordings()), task] };
         storeImages(task.steps, entries, "recording_" + task.id);
         await local.set(entries);
       });
@@ -299,12 +312,10 @@ async function fromPanel(msg: Message) {
       return stopRecorderScript();
     });
     case "delete": return withArchiveLock(async () => {
-      const tasks = await library();
+      const tasks = await readRecordings();
       const removed = tasks.find((r) => r.id === msg.id);
       await local.set({ recordings: tasks.filter((r) => r.id !== msg.id) });
-      const keys = removed?.steps.flatMap(({ screenshot }) =>
-        screenshot && "imageId" in screenshot ? [screenshot.imageId] : []);
-      if (keys?.length) await local.remove(keys);
+      if (removed) await local.remove(imageKeys(removed.steps));
       return bridge.publish();
     });
     case "run": {

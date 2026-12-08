@@ -14,7 +14,12 @@ import { digest, knownInput, sensitiveValue, variants } from "./evidence";
 import { measureFrame, type FrameLayout } from "./frame";
 import { snapshot } from "./observe";
 
-type Arm = { share: boolean; inputs?: KnownInput[]; cameraToken?: string; values?: string[] };
+type Arm = {
+  share: boolean;
+  inputs?: KnownInput[];
+  cameraToken?: string;
+  values?: string[];
+};
 
 // The recording debugger takes the compositor image at this exact instruction.
 // Keep the request as an argument in the extension's isolated world.
@@ -74,12 +79,19 @@ export function createRecorder(send: (message: object) => void) {
     if (!cameraToken) return {};
     try {
       const known = [...values];
-      const measure = () => measureFrame(undefined, undefined, share ? [] : known, share ? known : [], el);
+      const [excluded, shared] = share ? [[], known] : [known, []];
+      const measure = () =>
+        measureFrame(undefined, undefined, excluded, shared, el);
       const layout = measure();
       if ("reason" in layout) return { screenshot: layout };
-      const frameId = pauseForStepImage({ token: cameraToken, id: crypto.randomUUID(), layout });
+      const frameId = pauseForStepImage({
+        token: cameraToken,
+        id: crypto.randomUUID(),
+        layout,
+      });
+      const reason = "The page changed while the recording image was captured.";
       if (JSON.stringify(measure()) !== JSON.stringify(layout))
-        return { frameId, screenshot: { reason: "The page changed while the recording image was captured." } };
+        return { frameId, screenshot: { reason } };
       return { frameId };
     } catch {
       return { screenshot: { reason: "The recording viewport could not be measured." } };
@@ -108,7 +120,14 @@ export function createRecorder(send: (message: object) => void) {
     if (action === "fill") fillImages.delete(el);
     if (image.screenshot) step.screenshot = image.screenshot;
     const frameId = image.frameId;
-    send({ type: "captured", step, frameId, typedValue, replacesPrevious, previousState });
+    send({
+      type: "captured",
+      step,
+      frameId,
+      typedValue,
+      replacesPrevious,
+      previousState,
+    });
     previous = el;
     if (action !== "fill") lastFill = undefined;
   }

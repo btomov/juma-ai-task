@@ -262,7 +262,6 @@ export function identify(el: Element): Target {
     id: digest(stableId(el)),
     testId: digest(el.getAttribute("data-testid") ?? ""),
     scope: digest(scope),
-    ...(scope ? { strictScope: true as const } : {}),
     label: "",
   };
 }
@@ -271,46 +270,20 @@ export const describe = (el: Element, inputs: KnownInput[]): Target => ({
   label: readable(name(el), inputs),
 });
 
-// Older recordings could use a suggestion heading as the fieldset's name.
-// Only recover that scope from a uniquely identified textbox. Its verified
-// value then anchors sibling actions to the very same unnamed fieldset.
-const verifiedFieldsets = new WeakMap<Element, string>();
-function unnamedFieldset(el: Element) {
-  const group = el.parentElement?.closest(containers);
-  return group?.matches("fieldset") && !fieldsetName(group) ? group : undefined;
-}
-
-export function rememberVerifiedField(el: Element, target: Target) {
-  if (
-    target.strictScope || target.role !== "textbox" || !target.id ||
-    !target.scope || digest(stableId(el)) !== target.id
-  ) return;
-  const group = unnamedFieldset(el);
-  if (group) verifiedFieldsets.set(group, target.scope);
-}
-
 export function matches(target: Target): Element[] {
-  const candidates = all(controls).filter((el) => {
+  let found = all(controls).filter((el) => {
     if (role(el) !== target.role || !usable(el)) return false;
     if (target.name && digest(name(el)) !== target.name) return false;
-    if (target.testId && digest(el.getAttribute("data-testid") ?? "") !== target.testId) return false;
+    const testId = () => digest(el.getAttribute("data-testid") ?? "");
+    if (target.testId && testId() !== target.testId) return false;
     return !!(target.name || target.testId) || digest(stableId(el)) === target.id;
   });
-  let found = candidates;
-  if (target.scope) {
-    found = candidates.filter((el) =>
-      digest(containerScope(el)) === target.scope || digest(itemScope(el)) === target.scope
+  if (target.scope)
+    found = found.filter(
+      (el) =>
+        digest(containerScope(el)) === target.scope ||
+        digest(itemScope(el)) === target.scope,
     );
-    if (!found.length && !target.strictScope) {
-      found = candidates.filter((el) => {
-        const group = unnamedFieldset(el);
-        if (!group) return false;
-        if (verifiedFieldsets.get(group) === target.scope) return true;
-        return candidates.length === 1 && target.role === "textbox" &&
-          !!target.name && !!target.id && digest(stableId(el)) === target.id;
-      });
-    }
-  }
   if (found.length > 1 && target.id) {
     const byId = found.filter((el) => digest(stableId(el)) === target.id);
     if (byId.length === 1) found = byId;

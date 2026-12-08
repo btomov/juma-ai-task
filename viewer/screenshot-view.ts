@@ -1,4 +1,4 @@
-import type { Box } from "./shared";
+import type { Box } from "../shared";
 import styles from "./screenshot-view.css";
 
 type ImageGeometry = { width: number; height: number; target?: Box };

@@ -1,4 +1,4 @@
-import { enlargeScreenshot, markTarget } from "../screenshot-view";
+import { enlargeScreenshot, markTarget } from "./screenshot-view";
 import {
   summary,
   verification,
@@ -10,7 +10,11 @@ import passed from "./samples/wikipedia-passed.run.json";
 import stopped from "./samples/wikipedia-stopped.run.json";
 import recording from "./samples/bookshop.recording.json";
 
-const sampleFiles = [passed, stopped, recording];
+const samples: [string, unknown][] = [
+  ["Wikipedia · Passed run", passed],
+  ["Wikipedia · Stopped run", stopped],
+  ["Bookshop · Recording", recording],
+];
 const labels: Record<string, string> = {
   passed: "Passed",
   satisfied: "Already satisfied",
@@ -121,8 +125,8 @@ function showImage(shot: Screenshot | undefined, state: string) {
   el("frame").hidden = false;
   el("missing").hidden = true;
   markTarget(el("target"), shot);
-  el("frame").onclick = () => enlargeScreenshot(shot.data, shot, el("position").textContent + " · " + el("action").textContent);
-
+  const title = el("position").textContent + " · " + el("action").textContent;
+  el("frame").onclick = () => enlargeScreenshot(shot.data, shot, title);
 }
 
 function open(data: unknown) {
@@ -220,15 +224,11 @@ document.ondrop = (e) => {
   document.body.classList.remove("dragging");
   void importFile(e.dataTransfer?.files[0]);
 };
-[
-  "Wikipedia · Passed run",
-  "Wikipedia · Stopped run",
-  "Bookshop · Recording",
-].forEach((label, i) => select.add(new Option(label, String(i))));
+samples.forEach(([label], i) => select.add(new Option(label, String(i))));
 select.onchange = () => {
   if (select.value !== "") {
     ++loadId;
-    open(sampleFiles[Number(select.value)]);
+    open(samples[Number(select.value)][1]);
   }
 };
 select.value = "0";

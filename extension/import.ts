@@ -1,8 +1,13 @@
 // Treat exported JSON as external input. Parse only the fields used by replay
 // and history. Image references are local to a Chrome profile and never portable.
-import { z } from "zod/v3";
-import { isTask, type Result, type Task } from "../shared";
-import { saveRun, storeImages, withArchiveLock } from "./archive";
+import { z } from "zod";
+import type { Result, Task } from "../shared";
+import {
+  readRecordings,
+  saveRun,
+  storeImages,
+  withArchiveLock,
+} from "./archive";
 import { credentialValue, sensitiveField, sensitiveValue } from "./evidence";
 import { startUrl } from "./save";
 
@@ -25,7 +30,6 @@ const target = z
     id: hash,
     testId: hash,
     scope: hash,
-    strictScope: z.optional(z.literal(true)),
     label: text,
   })
   .refine((t) => Boolean(t.name || t.id || t.testId));
@@ -230,9 +234,8 @@ export async function importArchive(file: File): Promise<string> {
   }
   const imported = task!;
   return withArchiveLock(async () => {
-    const saved = await local.get("recordings");
-    const recordings = ((saved.recordings ?? []) as unknown[]).filter(isTask);
-    if (recordings.some((r: Task) => r.id === imported.id))
+    const recordings = await readRecordings();
+    if (recordings.some((r) => r.id === imported.id))
       return "Recording already in Library.";
     const entries = { recordings: [...recordings, imported] };
     storeImages(imported.steps, entries, "recording_" + imported.id);

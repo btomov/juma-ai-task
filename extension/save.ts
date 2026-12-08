@@ -35,7 +35,8 @@ export function startUrl(href: string) {
   for (const part of (url.pathname + "/" + url.hash).split("/")) {
     let decoded = part;
     try { decoded = decodeURIComponent(part); } catch { /* use the literal segment */ }
-    if (credentialValue(decoded)) throw Error("Choose a starting URL without credentials.");
+    if (credentialValue(decoded))
+      throw Error("Choose a starting URL without credentials.");
   }
   return url.href;
 }
@@ -74,7 +75,9 @@ export function toTask(draft: Draft, name: string, withheld: number[]): Task {
       target: { ...step.target, label: scrub(step.target.label) },
     };
     if (saved.screenshot && withheld.some(index => index <= i))
-      saved.screenshot = { reason: "Screenshot withheld after its input was excluded at review." };
+      saved.screenshot = {
+        reason: "Screenshot withheld after its input was excluded at review.",
+      };
     const check = saved.check;
     if (check?.kind === "appearance")
       saved.check = {

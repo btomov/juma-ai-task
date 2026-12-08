@@ -1,4 +1,4 @@
-import { markTarget } from "../screenshot-view";
+import { markTarget } from "../viewer/screenshot-view";
 import type { Screenshot } from "../shared";
 
 export function preview(
@@ -32,7 +32,7 @@ export function preview(
     const frame = document.createElement("a");
     frame.className = "step-image";
     frame.href =
-      "screenshot.html?" +
+      "inspector.html?" +
       new URLSearchParams({ run: runId, step: String(index) });
     frame.target = "_blank";
     frame.rel = "noopener";

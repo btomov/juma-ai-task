@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { buildTestBundles } from "../scripts/build.mjs";
 import { chromium } from "playwright";
@@ -134,22 +133,6 @@ try {
   }
   assert.equal(book.steps[0].target.scope, "", "a suggestion heading cannot name the fieldset");
   if (!agent) {
-    // Older versions saved a suggestion as the scope of both the box and submit button.
-    const legacy = structuredClone(book);
-    const scope = createHash("sha256").update("Solar System").digest("hex");
-    const fill = legacy.steps[0].target;
-    // The fixture replaces this input during recording. Restore its original stable id
-    // to model an old recording with independently identifiable textbox evidence.
-    fill.id = createHash("sha256").update("q").digest("hex");
-    delete fill.strictScope;
-    delete legacy.steps[3].target.strictScope;
-    fill.scope = legacy.steps[3].target.scope = scope;
-    await worker.evaluate((task) => chrome.storage.local.set({ recordings: [task] }), legacy);
-    const replay = await run("Find a book", "", "bookFixture", "Milky Way");
-    assert.equal(replay.result.outcome, "passed", replay.result.reason);
-    await replay.tab.close();
-    await worker.evaluate((task) => chrome.storage.local.set({ recordings: [task] }), book);
-
     const missing = await run("Find a book", "no-field", "bookFixture", "Milky Way");
     assert.equal(missing.result.verifiedSteps, 0);
     assert.match(missing.result.reason, /could not find “Book title”/i);

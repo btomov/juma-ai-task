@@ -1,6 +1,17 @@
-import type { Result, Screenshot, Task } from "../shared";
+import { isTask, type Result, type Screenshot, type Task } from "../shared";
 
 type Illustrated = { screenshot?: Screenshot; outcome?: string };
+
+export async function readRecordings(): Promise<Task[]> {
+  const { recordings } = await chrome.storage.local.get("recordings");
+  return ((recordings ?? []) as unknown[]).filter(isTask);
+}
+
+// Storage keys of the images that steps refer to.
+export const imageKeys = (steps: Illustrated[]) =>
+  steps.flatMap(({ screenshot }) =>
+    screenshot && "imageId" in screenshot ? [screenshot.imageId] : [],
+  );
 
 // Store images separately so listing tools, rendering the panel and updating
 // the last-run pointer never copy a library of encoded images.
@@ -38,10 +49,7 @@ export async function stageImage(shot: Screenshot): Promise<Screenshot> {
 }
 
 export async function embedImages(steps: Illustrated[]) {
-  const keys = steps.flatMap(({ screenshot }) =>
-    screenshot && "imageId" in screenshot ? [screenshot.imageId] : [],
-  );
-  const images = await chrome.storage.local.get(keys);
+  const images = await chrome.storage.local.get(imageKeys(steps));
   for (const step of steps) {
     const shot = step.screenshot;
     if (!shot)
@@ -72,7 +80,8 @@ export async function downloadArchive(task?: Task, result?: Result) {
         if (step.input) delete step.input.example;
       }
     }
-  } else if (recording) await embedImages(recording.steps.filter((step) => step.screenshot));
+  } else if (recording)
+    await embedImages(recording.steps.filter((step) => step.screenshot));
   const kind = run ? "run" : "recording";
   const archive = { format: "show-me-once", version: 1, kind, recording, run };
   const url = URL.createObjectURL(
@@ -103,17 +112,18 @@ export async function saveRun(run: Result) {
   await trimRunHistory(run.runId);
 }
 
-export async function trimRunHistory(latest: string) {
-  const local = chrome.storage.local;
-  const keys = typeof local.getKeys === "function" ? await local.getKeys() : Object.keys(await local.get(null));
-  const runKeys = keys.filter((key) => key.startsWith("run_") && key !== "run_" + latest);
-  if (runKeys.length < 20) return;
-  const runs = Object.values(await local.get(runKeys)) as Result[];
-  runs.sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? ""));
-  const expired = runs.slice(19).flatMap((run) => [
-    "run_" + run.runId,
-    ...(run.steps ?? []).flatMap(({ screenshot }) =>
-      screenshot && "imageId" in screenshot ? [screenshot.imageId] : []),
-  ]);
-  await local.remove(expired);
+// Saved runs other than `latest`, newest first.
+export async function olderRuns(latest: string) {
+  const keys = (await chrome.storage.local.getKeys()).filter(
+    (key) => key.startsWith("run_") && key !== "run_" + latest,
+  );
+  const runs = Object.values(await chrome.storage.local.get(keys)) as Result[];
+  return runs.sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? ""));
+}
+
+async function trimRunHistory(latest: string) {
+  const expired = (await olderRuns(latest)).slice(19);
+  await chrome.storage.local.remove(
+    expired.flatMap((run) => ["run_" + run.runId, ...imageKeys(run.steps ?? [])]),
+  );
 }

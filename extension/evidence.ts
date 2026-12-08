@@ -7,7 +7,7 @@ export const digest = (s: string) =>
   s ? bytesToHex(sha256(new TextEncoder().encode(s))) : "";
 export const normalized = (s: string) =>
   s.trim().replace(/\s+/gu, " ").toLowerCase();
-export const trimPunctuation = (s: string) =>
+const trimPunctuation = (s: string) =>
   s.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
 export function variants(value: string) {
   const text = normalized(value);
@@ -39,10 +39,17 @@ const secretField = new RegExp(
 export function sensitiveField(label: string) {
   return secretField.test(label.replace(/([a-z])([A-Z])/g, "$1 $2"));
 }
+const keyPrefix = "sk[-_]|gh[pousr]_|AKIA";
+const credential = new RegExp(
+  "-----BEGIN .*PRIVATE KEY" +
+    `|\\b(?:${keyPrefix})[A-Za-z0-9_-]{10,}` +
+    "|\\beyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+",
+);
+// Cheap test for text that could hold a credential. It matches a fragment of
+// every pattern above, so text without a match needs no full scan.
+export const credentialHint = new RegExp(`PRIVATE KEY|${keyPrefix}|eyJ`);
 export function credentialValue(value: string) {
-  return /(?:-----BEGIN .*PRIVATE KEY|\b(?:sk[-_]|gh[pousr]_|AKIA)[A-Za-z0-9_-]{10,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+)/.test(
-    value,
-  );
+  return credential.test(value);
 }
 export function sensitiveValue(value: string) {
   return credentialValue(value) || /[a-zA-Z0-9_+/=-]{36,}/.test(value);

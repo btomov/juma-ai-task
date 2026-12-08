@@ -44,7 +44,10 @@ export async function capturePixels(tabId: number) {
   return shot.data;
 }
 
-export async function maskScreenshot(png: string, layout: FrameLayout): Promise<Screenshot> {
+export async function maskScreenshot(
+  png: string,
+  layout: FrameLayout,
+): Promise<Screenshot> {
   const sourceImage = await fetch("data:image/png;base64," + png);
   const bitmap = await createImageBitmap(await sourceImage.blob());
   try {

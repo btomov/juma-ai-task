@@ -27,7 +27,7 @@ const punctuation: Record<string, [code: string, keyCode: number]> = {
 const ENTER: Key = { key: "Enter", code: "Enter", keyCode: 13 };
 const BACKSPACE: Key = { key: "Backspace", code: "Backspace", keyCode: 8 };
 
-export function keyFor(char: string): Key {
+function keyFor(char: string): Key {
   if (/^[a-z]$/i.test(char)) {
     const upper = char.toUpperCase();
     return {

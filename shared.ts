@@ -13,8 +13,6 @@ export interface Target {
   id: string;
   testId: string;
   scope: string;
-  // Present when the recorder excluded suggestion content from group names.
-  strictScope?: true;
   // Readable name for the panel and viewer; withheld inputs appear as {field}.
   label: string;
 }
@@ -91,7 +89,11 @@ export interface InputEvidence {
 export type Box = [x: number, y: number, width: number, height: number];
 // Coordinates use the original CSS viewport, regardless of image compression.
 export type Screenshot =
-  | (({ data: string } | { imageId: string }) & { width: number; height: number; target?: Box })
+  | (({ data: string } | { imageId: string }) & {
+      width: number;
+      height: number;
+      target?: Box;
+    })
   | { reason: string };
 
 export interface Step {

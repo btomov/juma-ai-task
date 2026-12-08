@@ -114,21 +114,24 @@ p {
 }
 .row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 6px;
   padding: 10px 0;
 }
-.row span {
-  flex: 1;
+.row > span {
+  flex-basis: 100%;
   overflow-wrap: anywhere;
+}
+.row > button {
+  padding: 6px 12px;
 }
 #discard {
   margin-top: 12px;
 }
 #check {
   border-left: 3px solid #709747;
-  padding-left: 12px;
+  padding-left: 26px;
 }
 button:focus-visible,
 input:focus-visible,
@@ -149,19 +152,12 @@ select:focus-visible {
   margin: 3px 0;
   accent-color: #1a5443;
 }
-#check {
-  padding-left: 26px;
-}
 #check li {
   margin: 10px 0;
 }
 #parameters {
   margin-top: 16px;
 }
-
-.row { flex-wrap: wrap; gap: 6px; }
-.row > span { flex-basis: 100%; }
-.row > button { padding: 6px 12px; }
 
 details { font-size: 13px; margin: 4px 0; color: #47574e; }
 summary { cursor: pointer; }

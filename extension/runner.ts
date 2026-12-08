@@ -211,7 +211,7 @@ async function act(run: Run, step: Step, index: number, ready: Aimed) {
   const name = targetName(step.target);
   const field = (extra = {}) =>
     ask(run.tab, "field", { target: step.target, ...extra });
-  const send = (method: string, params: object) => run.command(method, params);
+  const send = run.command;
   switch (step.action) {
     case "click":
       return click(run, step, ready);
@@ -397,13 +397,17 @@ function watchDebugger(
   };
 }
 
+type ReplayOptions = {
+  signal: AbortSignal;
+  onTab: (id: number) => void;
+  stepDelayMs?: number;
+  onProgress?: (verified: number, total: number) => void;
+};
+
 export async function replay(
   task: Task,
-  signal: AbortSignal,
-  onTab: (id: number) => void,
-  values: Values = {},
-  stepDelayMs = 0,
-  onProgress?: (verified: number, total: number) => void,
+  values: Values,
+  { signal, onTab, stepDelayMs = 0, onProgress }: ReplayOptions,
 ): Promise<Result> {
   const steps = task.steps;
   const outcomes = steps.map(
@@ -420,7 +424,8 @@ export async function replay(
     recording: {
       ...task,
       steps: steps.map(({ screenshot, input, ...step }) => ({
-        ...step, ...(input ? { input: { variants: {} } } : {}),
+        ...step,
+        ...(input ? { input: { variants: {} } } : {}),
       })),
     },
     outcome: "stopped",
@@ -438,11 +443,17 @@ export async function replay(
   };
   // These values live only in this replay. The content script returns mask
   // rectangles, so neither the text nor a list of matches enters the archive.
-  const runValues = (shared: boolean) => [...new Set(steps.flatMap((step, index) =>
-    step.action === "fill" && (step.input?.example !== undefined) === shared && values[index]
-      ? [values[index]]
-      : [],
-  ))];
+  const runValues = (shared: boolean) => [
+    ...new Set(
+      steps.flatMap((step, index) =>
+        step.action === "fill" &&
+        (step.input?.example !== undefined) === shared &&
+        values[index]
+          ? [values[index]]
+          : [],
+      ),
+    ),
+  ];
   const excludedValues = runValues(false);
   const sharedValues = runValues(true);
   let tab: number | undefined;

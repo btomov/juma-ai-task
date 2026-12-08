@@ -7,7 +7,6 @@ import {
   fields,
   matches,
   probe,
-  rememberVerifiedField,
   safeLabel,
   sensitive,
   valueOf,
@@ -36,9 +35,10 @@ function inspectField(msg: Message, overlay?: Overlay) {
     if (focused && msg.focus && option) overlay?.select(el, safeLabel(option));
     return { focused, option };
   }
-  const holds = el.matches(fields) && digest(valueOf(el)) === msg.expected;
-  if (holds) rememberVerifiedField(el, msg.target);
-  return { focused, matches: holds };
+  return {
+    focused,
+    matches: el.matches(fields) && digest(valueOf(el)) === msg.expected,
+  };
 }
 
 function install() {
@@ -83,7 +83,12 @@ function install() {
 
   const handlers: Record<string, (msg: Message) => unknown> = {
     arm: (msg) => {
-      recorder.arm({ share: !!msg.share, inputs: msg.inputs, cameraToken: msg.cameraToken, values: msg.values });
+      recorder.arm({
+        share: !!msg.share,
+        inputs: msg.inputs,
+        cameraToken: msg.cameraToken,
+        values: msg.values,
+      });
     },
     disarm: () => recorder.disarm(),
     flush: () => {

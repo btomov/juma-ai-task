@@ -1,6 +1,6 @@
 import type { Box, Target } from "../shared";
 import { matches, proxyLabel, visible } from "./dom";
-import { credentialValue, normalized } from "./evidence";
+import { credentialHint, credentialValue, normalized } from "./evidence";
 
 export interface FrameLayout {
   documentId: string;
@@ -31,13 +31,9 @@ function inspectText(
   patterns: RegExp[],
   masks: Box[],
 ) {
-  if (
-    !patterns.length &&
-    !/PRIVATE KEY|sk[-_]|gh[pousr]_|AKIA|eyJ/.test(
-      root.textContent ?? document.body.textContent ?? "",
-    )
-  )
-    return true;
+  // A document's own textContent is null, so read its body instead.
+  const allText = root.textContent ?? document.body.textContent ?? "";
+  if (!patterns.length && !credentialHint.test(allText)) return true;
 
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
@@ -79,8 +75,11 @@ function inspectText(
   return true;
 }
 
+const notText = [
+  "checkbox", "radio", "button", "submit", "reset", "image", "range", "color",
+];
 const textEntry =
-  "input:not([type=checkbox i],[type=radio i],[type=button i],[type=submit i],[type=reset i],[type=image i],[type=range i],[type=color i])," +
+  `input:not(${notText.map((type) => `[type=${type} i]`).join(",")}),` +
   "textarea,[contenteditable]:not([contenteditable=false])";
 
 // An empty field or one holding a run value the author chose to share reveals
@@ -128,7 +127,10 @@ export function measureFrame(
           if (content === "none" || content === "normal") continue;
           if (credentialValue(content)) return credentialReason;
           if (patterns.some((pattern) => content.search(pattern) >= 0))
-            return "Screenshot withheld because generated page text contains an excluded value that could not be masked.";
+            return (
+              "Screenshot withheld because generated page text contains " +
+              "an excluded value that could not be masked."
+            );
         }
       }
       if (
@@ -155,7 +157,10 @@ export function measureFrame(
   const found = target && matches(target);
   const el = recordedElement ?? (found?.length === 1 ? found[0] : undefined);
   const hit = el && (proxyLabel(el) ?? el);
-  if (recordedElement && (!hit?.isConnected || !inView(hit.getBoundingClientRect())))
+  if (
+    recordedElement &&
+    (!hit?.isConnected || !inView(hit.getBoundingClientRect()))
+  )
     return { reason: "The recorded control was outside the visible page." };
   return {
     documentId,
