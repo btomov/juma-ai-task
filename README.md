@@ -2,9 +2,24 @@
 
 Record a task in Chrome, then replay it in a fresh tab with different text inputs. Each action has an observed check. The panel and the in-page Stop button report progress during replay.
 
+## Install from the zip
+
+Requires Chrome 130+. To use agent tools, also install Node.js 22+ and Claude Code or Claude Desktop.
+
+1. Download [Show Me Once v0.4.19](https://github.com/btomov/juma-ai-task/releases/download/v0.4.19/show-me-once-0.4.19.zip), extract it into a permanent folder, and open `chrome://extensions`. Enable **Developer mode**, choose **Load unpacked**, and select the extracted `extension` folder.
+2. For Claude Code, open a terminal in the extracted folder and run the following command on macOS or Linux. Restart Claude, keep Chrome open, and open the extension panel to connect.
+
+```sh
+claude mcp add --scope user --transport stdio show-me-once -- "$(command -v node)" "$PWD/mcp-server.cjs"
+```
+
+For Claude Desktop, use the configuration under **Call a recording from an agent**, pointing its `args` to the extracted `mcp-server.cjs`. On Windows, use the absolute path to `node.exe` and the extracted server file in the MCP entry. This archive includes the compiled extension and bundled MCP server. Installation requires no npm commands.
+
+The [timeline viewer](https://btomov.github.io/juma-ai-task/) opens exported files directly. The repository provides the source code and full commit history.
+
 ## Record and replay your first task
 
-1. With Node.js 22+ installed, run `npm ci && npm run build` from the repository root. In Chrome 130+, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select `dist/extension`.
+1. If you installed from the zip, open its extension panel and continue with step 2. To build from source with Node.js 22+ installed, run `npm ci && npm run build` from the repository root. In Chrome 130+, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select `dist/extension`.
 2. Open the site you want to test. For a walkthrough that follows the [sample run](viewer/samples/wikipedia-passed.run.json), start on the [English Wikipedia main page](https://en.wikipedia.org/wiki/Main_Page).
 3. Open the extension panel, select that tab, and choose **Start recording**. On Wikipedia, type **Solar System** in the search field and press **Enter**. Once the article opens, click **View history**.
 4. Choose **Review recording**, inspect the check for each step, and save it as **Wikipedia search**.
@@ -34,7 +49,7 @@ The version 1 JSON envelope identifies the format as `show-me-once` and the kind
 
 ## Call a recording from an agent
 
-Use Node 22+ and Chrome 130+. After building, reload the unpacked extension and check that the panel shows the version in `extension/manifest.json`. Keep Chrome open.
+Use Node 22+ and Chrome 130+. After installing or building, reload the unpacked extension and check that the panel shows the version in `extension/manifest.json`. Keep Chrome open.
 
 **Claude Code.** Run this once from the repository root. User scope makes the server available when you start Claude from your home folder or another project.
 
