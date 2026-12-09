@@ -2,7 +2,7 @@
 declare const __BRIDGE_PORTS__: number[];
 export const bridgePorts = __BRIDGE_PORTS__;
 export const stepDelaysMs = [0, 500, 1000, 2000, 3000];
-export function manualStepDelay(value: unknown): number {
+export function playbackDelay(value: unknown): number {
   return typeof value === "number" && stepDelaysMs.includes(value) ? value : 1000;
 }
 

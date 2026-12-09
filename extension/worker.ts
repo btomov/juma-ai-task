@@ -1,5 +1,5 @@
 import {
-  manualStepDelay,
+  playbackDelay,
   type Draft,
   type KnownInput,
   type Message,
@@ -39,10 +39,10 @@ let runTab: number | undefined;
 async function execute(
   id: string,
   values: Values,
-  { controller = new AbortController(), progress, delay = 0 }: {
+  { controller = new AbortController(), progress, stepDelayMs }: {
     controller?: AbortController;
     progress?: Progress;
-    delay?: number;
+    stepDelayMs?: number;
   } = {},
 ) {
   if (queue.busy) progress?.(0);
@@ -61,13 +61,14 @@ async function execute(
       )
     )
       throw Error("Supply a non-sensitive value for each input.");
+    const delay = stepDelayMs ?? (await local.get("stepDelayMs")).stepDelayMs;
     controller.signal.throwIfAborted();
     try {
       await session.set({ running: task.name });
       const result = await replay(task, values, {
         signal: controller.signal,
         onTab: (tab) => (runTab = tab),
-        stepDelayMs: delay,
+        stepDelayMs: playbackDelay(delay),
         onProgress: progress,
       });
       await withArchiveLock(() => saveRun(result));
@@ -84,8 +85,7 @@ const bridge = startBridge({
     (await readRecordings())
       .filter((task) => !sensitiveValue(task.name))
       .map(agentTool),
-  run: (id, values, controller, progress) =>
-    execute(id, values, { controller, progress }),
+  run: execute,
 });
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 
@@ -318,12 +318,7 @@ async function fromPanel(msg: Message) {
       if (removed) await local.remove(imageKeys(removed.steps));
       return bridge.publish();
     });
-    case "run": {
-      const { stepDelayMs } = await local.get("stepDelayMs");
-      return execute(msg.id, msg.values ?? {}, {
-        delay: manualStepDelay(stepDelayMs),
-      });
-    }
+    case "run": return execute(msg.id, msg.values ?? {});
     case "stop":
       queue.stop();
       return;

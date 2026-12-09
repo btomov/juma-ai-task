@@ -8,8 +8,8 @@ import {
   CallToolRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import manifest from "../extension/manifest.json";
-import { bridgePorts, type Values } from "../shared";
-import { inputValues, type AgentTool } from "../agent-tools";
+import { bridgePorts } from "../shared";
+import { delayKey, delaySeconds, runArguments, type AgentTool } from "../agent-tools";
 
 const extensionId = createHash("sha256")
   .update(Buffer.from(manifest.key, "base64"))
@@ -18,8 +18,18 @@ const extensionId = createHash("sha256")
   .replace(/[0-9a-f]/g, (c) => String.fromCharCode(97 + parseInt(c, 16)));
 const server = new Server(
   { name: "show-me-once", version: manifest.version },
-  { capabilities: { tools: { listChanged: true } } },
+  {
+    capabilities: { tools: { listChanged: true } },
+    instructions: "Saved browser recordings are MCP tools. If a requested recording is missing at startup, call list_recordings to wait for the browser and find its tool name.",
+  },
 );
+const discovery = {
+  name: "list_recordings",
+  description: "Find a saved browser task or demo by name. Waits for the extension to connect and returns the available recording tool names.",
+  inputSchema: { type: "object" as const, properties: {}, additionalProperties: false },
+};
+// Imported recordings can have arbitrary IDs, including the discovery tool's name.
+const toolName = (id: string) => /^_*list_recordings$/.test(id) ? "_" + id : id;
 const http = createServer((_req, res) => {
   res.writeHead(404);
   res.end();
@@ -106,31 +116,32 @@ const heartbeat = setInterval(() => {
   if (peer?.readyState === WebSocket.OPEN) peer.send('{"type":"ping"}');
 }, 20000);
 
-server.setRequestHandler(ListToolsRequestSchema, async (_req, extra) => {
-  // Late connections refresh clients through notifications/tools/list_changed.
-  const deadline = Date.now() + 2000;
-  while (!ready && !closing && !extra.signal.aborted && Date.now() < deadline)
-    await new Promise((resolve) => setTimeout(resolve, 100));
+server.setRequestHandler(ListToolsRequestSchema, async () => {
   return {
-    tools: records.map((tool) => ({
-      name: tool.id,
+    tools: [discovery, ...records.map((tool) => ({
+      name: toolName(tool.id),
       description: tool.description,
       inputSchema: {
         type: "object" as const,
-        properties: Object.fromEntries(
-          tool.parameters.map((p) => [
+        properties: {
+          ...Object.fromEntries(tool.parameters.map((p) => [
             p.key,
             {
               type: "string",
               description:
                 "Value for “" + p.label + "” at step " + (p.step + 1) + ".",
             },
-          ]),
-        ),
+          ])),
+          [delayKey]: {
+            type: "number",
+            enum: delaySeconds,
+            description: "Seconds to pause between steps for this run. Omit to use the extension’s Library setting.",
+          },
+        },
         required: tool.parameters.map((p) => p.key),
         additionalProperties: false,
       },
-    })),
+    }))],
   };
 });
 
@@ -139,13 +150,23 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
     isError: true,
     content: [{ type: "text" as const, text }],
   });
-  const tool = records.find((r) => r.id === req.params.name);
+  if (req.params.name === discovery.name) {
+    // The extension's alarm reconnects every 30 seconds if its worker was idle.
+    const deadline = Date.now() + 35000;
+    while (!ready && !closing && !extra.signal.aborted && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!ready)
+      return error("The browser extension has not connected. Open its side panel and try list_recordings again.");
+    const listing = records.map((r) => ({ name: toolName(r.id), description: r.description }));
+    return { content: [{ type: "text", text: JSON.stringify(listing) }] };
+  }
+  const tool = records.find((r) => toolName(r.id) === req.params.name);
   const socket = peer;
   if (socket?.readyState !== WebSocket.OPEN || !tool)
     return error("Recording unavailable.");
-  let values: Values;
+  let args: ReturnType<typeof runArguments>;
   try {
-    values = inputValues(tool, req.params.arguments ?? {});
+    args = runArguments(tool, req.params.arguments ?? {});
   } catch (e) {
     return error(e instanceof Error ? e.message : "Invalid tool arguments.");
   }
@@ -195,7 +216,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
       },
     });
     socket.send(
-      JSON.stringify({ type: "run", key, id: tool.id, values }),
+      JSON.stringify({ type: "run", key, id: tool.id, ...args }),
       (err) => {
         if (err && pending.has(key))
           finish({ error: "Could not reach the extension." });

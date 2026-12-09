@@ -12,12 +12,13 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const base = "http://127.0.0.1:" + server.address().port;
 const agentMode = process.argv.includes("--mcp");
 const dir = path.join(outdir, "extension");
-let agent, browser;
+let agent, browser, startupDiscovery;
 try {
   if (agentMode) {
     agent = await connectClient(outdir);
     const offline = await agent.client.listTools({}, { timeout: 5000 });
-    assert.deepEqual(offline.tools, [], "Chrome is closed");
+    assert.deepEqual(offline.tools.map(t => t.name), ["list_recordings"], "discovery must be available before Chrome starts");
+    startupDiscovery = agent.client.callTool({ name: "list_recordings", arguments: {} });
   }
   browser = await chromium.launchPersistentContext("", {
     channel: "chromium",
@@ -25,6 +26,11 @@ try {
     args: ["--load-extension=" + dir, "--disable-extensions-except=" + dir],
   });
   if (agent && !agent.connected) await agent.nextChange();
+  if (startupDiscovery) {
+    const listing = await startupDiscovery;
+    assert.ok(!listing.isError);
+    assert.deepEqual(JSON.parse(listing.content[0].text), [], "fresh browser library");
+  }
   const worker =
     browser.serviceWorkers()[0] ?? (await browser.waitForEvent("serviceworker"));
   const lastRun = () =>
@@ -36,7 +42,7 @@ try {
   const panel = await browser.newPage();
   await panel.goto(new URL("panel.html", worker.url()).href);
 
-  async function run(name, mode, key, value) {
+  async function run(name, mode, key, value, reducedMotion) {
     await page.evaluate(([k, m]) => (localStorage[k] = m), [key, mode]);
     const row = panel.locator(".row", { hasText: name });
     const opened = browser.waitForEvent("page");
@@ -46,6 +52,7 @@ try {
       await panel.getByRole("button", { name: "Run task" }).click();
     }
     const tab = await opened;
+    if (reducedMotion) await tab.emulateMedia({ reducedMotion });
     await panel
       .locator("#status")
       .filter({ hasText: /^(PASSED|STOPPED)/ })
@@ -118,7 +125,14 @@ try {
   assert.equal(book.steps[0].target.label, "Book title");
   assert.ok(!JSON.stringify(book).includes("Solar System"));
 
-  if (agent) await checkAgentRuns(agent.client, book, page, browser);
+  if (agent) {
+    const pace = panel.getByLabel("Pause between steps");
+    const previous = await pace.inputValue();
+    await pace.selectOption("0");
+    await checkAgentRuns(agent.client, book, page, browser);
+    assert.equal(await pace.inputValue(), "0", "MCP override changed the Library setting");
+    await pace.selectOption(previous);
+  }
   const punctuation = "Ender's Game: Dr. Who (2nd ed.) & 100%";
   await page.goto(base + "/books");
   {
@@ -169,7 +183,7 @@ try {
   ]);
   await panel.getByText("Saved recordings will appear here.").waitFor();
   if (agent) {
-    assert.deepEqual((await agent.client.listTools()).tools, [], "deleted tool still listed");
+    assert.deepEqual((await agent.client.listTools()).tools.map(t => t.name), ["list_recordings"], "deleted tool still listed");
   }
   const [file] = await Promise.all([
     panel.waitForEvent("download"), panel.getByRole("button", { name: "Export run" }).click(),
@@ -214,14 +228,26 @@ try {
   await panel.getByRole("button", { name: "Save recording" }).click();
   await panel.getByText("Gift a book", { exact: true }).waitFor();
 
+  await browser.addInitScript(() => {
+    if (location.pathname !== "/shop") return;
+    window.scrollPositions = [];
+    window.addEventListener("scroll", () => window.scrollPositions.push(scrollY));
+  });
   for (const [mode, outcome, steps] of [
     ["", "passed", ["passed", "passed"]],
     ["reorder", "passed", ["satisfied", "passed"]],
     ["missing", "stopped", ["passed", "stopped"]],
   ]) {
-    const { result, tab } = await run("Gift a book", mode, "shopFixture");
+    const motion = mode === "reorder" ? "reduce" : "no-preference";
+    const { result, tab } = await run("Gift a book", mode, "shopFixture", undefined, motion);
     assert.equal(result.outcome, outcome);
     assert.deepEqual(result.steps.map((s) => s.outcome), steps);
+    if (outcome === "passed") {
+      const positions = await tab.evaluate(() => window.scrollPositions);
+      assert.ok(positions.at(-1) > 0, "the offscreen button required scrolling");
+      const intermediate = positions.some(y => y > 0 && y < positions.at(-1));
+      assert.equal(intermediate, motion === "no-preference", "scroll respected the motion preference");
+    }
     if (mode === "missing")
       assert.match(result.reason, /could not find “Add to cart”/i);
     await tab.close();

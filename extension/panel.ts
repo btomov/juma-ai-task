@@ -2,7 +2,7 @@ import { importArchive } from "./import";
 import { preview } from "./preview";
 import { downloadArchive, olderRuns, readRecordings } from "./archive";
 import {
-  manualStepDelay,
+  playbackDelay,
   stepDelaysMs,
   summary,
   verification,
@@ -65,7 +65,7 @@ async function render() {
     last && !running ? [last, ...(await olderRuns(last.runId))] : [];
   if (version !== renderVersion) return;
   const d = draft as Draft | undefined;
-  pace.value = String(manualStepDelay(stepDelayMs));
+  pace.value = String(playbackDelay(stepDelayMs));
   pace.disabled = !!running;
   (el("record") as HTMLButtonElement).disabled = !!running || !tabSelect.value;
   renderRecording(d);

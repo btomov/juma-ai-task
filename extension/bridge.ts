@@ -7,8 +7,7 @@ type Bridge = {
   run: (
     id: string,
     values: Values,
-    controller: AbortController,
-    progress: Progress,
+    options: { controller: AbortController; progress: Progress; stepDelayMs?: number },
   ) => Promise<Result>;
 };
 
@@ -53,13 +52,12 @@ export function startBridge({ tools, run }: Bridge) {
       const controller = new AbortController();
       calls.set(msg.key, controller);
       try {
-        const result = await run(
-          msg.id,
-          msg.values,
+        const result = await run(msg.id, msg.values, {
           controller,
-          (verified, total) =>
+          stepDelayMs: msg.stepDelayMs,
+          progress: (verified, total) =>
             send({ type: "progress", key: msg.key, verified, total }),
-        );
+        });
         const {
           runId,
           recordingId,

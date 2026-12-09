@@ -37,10 +37,10 @@ The version 1 JSON envelope identifies the format as `show-me-once` and the kind
 
 Use Node 22+ and Chrome 130+. After building, reload the unpacked extension and check that the panel shows the version in `extension/manifest.json`. Keep Chrome open.
 
-**Claude Code.** From this repository, register the server once:
+**Claude Code.** Run this once from the repository root. User scope makes the server available when you start Claude from your home folder or another project.
 
 ```sh
-claude mcp add --transport stdio show-me-once -- "$(command -v node)" "$PWD/dist/mcp-server.cjs"
+claude mcp add --scope user --transport stdio show-me-once -- "$(command -v node)" "$PWD/dist/mcp-server.cjs"
 ```
 
 If you already registered this path, restart the Claude session to pick up the rebuilt server. [Claude Code MCP setup](https://code.claude.com/docs/en/mcp)
@@ -60,7 +60,9 @@ If you already registered this path, restart the Claude session to pick up the r
 
 Save the bookstore workflow above as **Find a book**. In either client, ask **“Use my Find a book recording to search for Milky Way.”** The recording appears as one tool with a required string parameter, `book_title`. Chrome opens a fresh tab, types the supplied title, and verifies the steps. You can watch and stop the run from the panel or the page.
 
-Every fill step has its own required parameter. Labels determine the names; repeated labels receive suffixes such as `book_title_2`. You can write the tool description at Save. The catalog contains no example values. Saving or deleting a recording sends a tool-list change notification. With Chrome closed, discovery returns an empty list after a two-second grace period. Connecting the extension refreshes the list. Opening the panel prompts an immediate connection attempt if the extension has been asleep.
+The Library’s **Pause between steps** sets the default for manual and MCP runs (initially one second). Ask Claude to “wait 2 seconds between steps” to override it for one run. Each recording tool accepts an optional numeric `stepDelaySeconds` of 0, 0.5, 1, 2, or 3. Reload the extension and reconnect the server in Claude’s `/mcp` menu after updating to pick up the new tool schema.
+
+Every fill step has its own required parameter. Labels determine the names; repeated labels receive suffixes such as `book_title_2`. You can write the tool description at Save. The catalog contains no example values. Saving or deleting a recording sends a tool-list change notification. A fresh MCP session immediately exposes `list_recordings`. If a recording is missing at startup, this tool waits up to 35 seconds for the browser to connect and returns the live recording names and descriptions. Opening the extension panel triggers an immediate connection attempt.
 
 A tool result includes the run ID, outcome, verified and total step counts, verification reason, and the final origin when available on success. A stopped replay returns `isError: true`; malformed or sensitive arguments are rejected before a tab opens. Clients that request progress receive verified-step counts. Two stdio clients can connect at once. Runs execute in arrival order, and cancelling a queued request or disconnecting its client removes it from the queue. The five-minute server deadline includes time spent waiting.
 

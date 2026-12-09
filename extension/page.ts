@@ -24,7 +24,7 @@ function inspectField(msg: Message, overlay?: Overlay) {
   const items = matches(msg.target);
   const el = items.length === 1 ? items[0] : undefined;
   if (!el || sensitive(el)) return {};
-  if (msg.focus) (el as HTMLElement).focus();
+  if (msg.focus) (el as HTMLElement).focus({ preventScroll: true });
   const root = el.getRootNode() as Document | ShadowRoot;
   const focused = root.activeElement === el;
   if (el instanceof HTMLSelectElement) {

@@ -316,11 +316,35 @@ function hitTest(aim: Element, el: Element, avoid?: (p: Point) => void) {
     return { point, bounds: bounds.toJSON() as DOMRectInit };
   return { problem: "covered" as const, cover: describeCover(hit) };
 }
-export function probe(
+async function scrollToControl(el: Element) {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.scrollIntoView({
+    block: "center",
+    inline: "center",
+    behavior: reduced ? "instant" : "smooth",
+  });
+  if (reduced) return;
+
+  // The target rect follows both the document and nested scrolling containers.
+  // Give native scrolling time to settle before the runner aims its pointer.
+  let previous = el.getBoundingClientRect();
+  let stillSince = performance.now();
+  const deadline = stillSince + 1200;
+  while (el.isConnected && performance.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const rect = el.getBoundingClientRect();
+    if (rect.left !== previous.left || rect.top !== previous.top)
+      stillSince = performance.now();
+    else if (performance.now() - stillSince >= 100) break;
+    previous = rect;
+  }
+}
+
+export async function probe(
   target: Target,
   point: boolean,
   avoid?: (p: Point) => void,
-): Probe {
+): Promise<Probe> {
   const items = matches(target);
   if (items.length !== 1) return { count: items.length, state: null };
   const el = items[0];
@@ -328,15 +352,10 @@ export function probe(
   if (!point) return result;
   if (disabled(el)) return { ...result, problem: "disabled" };
   const aim = proxyLabel(el) ?? el;
-  let spot = hitTest(aim, el, avoid);
+  const spot = hitTest(aim, el, avoid);
   if (!("point" in spot)) {
-    // Centred, the target clears sticky headers and fixed cookie bars.
-    aim.scrollIntoView({
-      block: "center",
-      inline: "center",
-      behavior: "instant",
-    });
-    spot = hitTest(aim, el, avoid);
+    await scrollToControl(aim);
+    // Scrolling can redraw the page. The next probe resolves the target anew.
   }
   return { ...result, ...spot };
 }

@@ -81,9 +81,10 @@ try {
     client = new Client({ name: "acceptance-test", version: "1" });
     await client.connect(new StdioClientTransport(entry));
     await panel.evaluate(() => chrome.runtime.sendMessage({ type: "connect" }));
+    await client.callTool({ name: "list_recordings", arguments: {} });
     assert.deepEqual(
       (await client.listTools()).tools.map((t) => t.name),
-      [id],
+      ["list_recordings", id],
     );
   }
   async function importFiles(files, expected) {
@@ -99,7 +100,7 @@ try {
   await importFiles([["recording.json", recording]], /Imported recording/);
   await panel.getByText("Reveal result", { exact: true }).waitFor();
   assert.deepEqual(await exported(panel.getByRole("button", { name: "Export", exact: true })), recording);
-  if (client) assert.deepEqual((await client.listTools()).tools.map(t => t.name), [id]);
+  if (client) assert.deepEqual((await client.listTools()).tools.map(t => t.name), ["list_recordings", id]);
   const archives = [];
   for (const disabled of [false, true]) {
     await page

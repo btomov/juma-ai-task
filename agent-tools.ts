@@ -1,4 +1,4 @@
-import type { Task, Values } from "./shared";
+import { stepDelaysMs, type Task, type Values } from "./shared";
 import { sensitiveValue } from "./extension/evidence";
 
 // The catalog contains parameter names and descriptions, never recorded values.
@@ -41,13 +41,17 @@ export function agentTool(task: Task): AgentTool {
   };
 }
 
-export function inputValues(tool: AgentTool, args: unknown): Values {
+// Recorded field names are lowercase, so this option cannot collide with one.
+export const delayKey = "stepDelaySeconds";
+export const delaySeconds = stepDelaysMs.map((ms) => ms / 1000);
+
+export function runArguments(tool: AgentTool, args: unknown) {
   if (!args || typeof args !== "object" || Array.isArray(args))
     throw Error("Tool arguments must be an object.");
   const supplied = args as Record<string, unknown>;
   if (
     Object.keys(supplied).some(
-      (key) => !tool.parameters.some((p) => p.key === key),
+      (key) => key !== delayKey && !tool.parameters.some((p) => p.key === key),
     )
   )
     throw Error(
@@ -62,5 +66,9 @@ export function inputValues(tool: AgentTool, args: unknown): Values {
       throw Error("Sensitive input values cannot be replayed.");
     values[step] = value;
   }
-  return values;
+  const seconds = supplied[delayKey];
+  if (seconds === undefined) return { values };
+  if (typeof seconds !== "number" || !delaySeconds.includes(seconds))
+    throw Error(delayKey + " must be one of " + delaySeconds.join(", ") + ".");
+  return { values, stepDelayMs: seconds * 1000 };
 }
