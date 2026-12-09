@@ -1,11 +1,15 @@
 // Turns trusted user events in one document into recorded steps.
 import type { KnownInput, State, Step } from "../shared";
 import {
+  clickedControl,
   controls,
-  describe,
+  editors,
   fields,
   name,
+  readable,
+  recordTarget,
   role,
+  rememberClick,
   sensitive,
   state,
   valueOf,
@@ -106,14 +110,17 @@ export function createRecorder(send: (message: object) => void) {
     replacesPrevious = false,
     typedValue?: string,
   ) {
+    const recorded = recordTarget(el, inputs);
+    if ("error" in recorded) return fail(recorded.error);
     const step: Step = {
-      target: describe(el, inputs),
+      target: recorded.target,
       action,
-      before: snapshot(inputs),
+      before: snapshot(inputs, recorded.availableKeys),
       initial: pressed?.el === el ? pressed.initial : state(el),
       ...extra,
     };
-    const previousState = previous?.isConnected ? state(previous) : null;
+    const previousState = state(previous);
+    if (action === "click") rememberClick(step.target, el);
     if (typedValue) values.add(typedValue);
     const prepared = action === "fill" ? fillImages.get(el) : undefined;
     const image = replacesPrevious ? {} : prepared ?? stepImage(el);
@@ -149,10 +156,11 @@ export function createRecorder(send: (message: object) => void) {
       lastFill.el !== el &&
       !lastFill.el.isConnected &&
       lastFill.key === key;
-    const label = describe(el, inputs).label || "input";
+    const label = readable(name(el), inputs) || "input";
     const known = knownInput(value, label, !share);
     const input = {
       variants: variants(value),
+      ...(el.matches("textarea," + editors) && { multiline: true }),
       words: known.words,
       echo: known.digest,
       ...(share ? { example: value } : {}),
@@ -180,7 +188,7 @@ export function createRecorder(send: (message: object) => void) {
     const label = e
       .composedPath()
       .find((n): n is HTMLLabelElement => n instanceof HTMLLabelElement);
-    const el = control(e) ?? label?.control ?? undefined;
+    const el = clickedControl(e.composedPath()) ?? label?.control ?? undefined;
     if (el && sensitive(el)) return fail(SIGN_IN);
     if (editing && editing !== el) flush();
     pressed = el ? { el, initial: state(el) } : undefined;
@@ -199,7 +207,7 @@ export function createRecorder(send: (message: object) => void) {
   function onKeyDown(e: KeyboardEvent) {
     if (e.key !== "Enter" || e.isComposing) return;
     const el = control(e);
-    if (!el?.matches(fields) || el.matches("textarea,[contenteditable=true]"))
+    if (!el?.matches(fields) || el.matches("textarea," + editors))
       return;
     flush();
     if (!armed) return;
@@ -211,7 +219,7 @@ export function createRecorder(send: (message: object) => void) {
   }
 
   function onClick(e: MouseEvent) {
-    const el = control(e);
+    const el = clickedControl(e.composedPath());
     if (!el) {
       const label = e
         .composedPath()

@@ -3,6 +3,7 @@ import { preview } from "./preview";
 import { downloadArchive, olderRuns, readRecordings } from "./archive";
 import {
   playbackDelay,
+  saveBlocker,
   stepDelaysMs,
   summary,
   verification,
@@ -85,8 +86,9 @@ function renderRecording(d: Draft | undefined) {
       : "Perform the task in the selected tab, then review the recorded steps.");
   el("review").hidden = !d || !!d.issue || !!d.reviewed;
   el("details").hidden = !d?.reviewed;
-  (el("save") as HTMLButtonElement).disabled =
-    !steps.length || steps.some((s) => !s.check);
+  const blocker = d?.reviewed ? d.issue || saveBlocker(steps) : "";
+  (el("save") as HTMLButtonElement).disabled = !!blocker;
+  el("save-reason").textContent = blocker;
   const checks = el("check");
   if (!d?.reviewed) checks.replaceChildren();
   else if (!checks.children.length)
@@ -99,6 +101,7 @@ function checkItem(step: Step, index: number, steps: Step[]) {
   title.textContent = summary(step);
   const note = document.createElement("div");
   note.textContent = verification(step, steps);
+  if (!step.check) item.className = "unverified";
   item.append(title, note);
   if (step.input?.example !== undefined) {
     const label = document.createElement("label");
@@ -155,7 +158,7 @@ function openInputs(rec: Task) {
       const step = rec.steps[i];
       const label = document.createElement("label");
       label.textContent = step.target.label || "Text input " + (i + 1);
-      const box = document.createElement("input");
+      const box = step.input?.multiline ? document.createElement("textarea") : document.createElement("input");
       box.name = String(i);
       box.autocomplete = "off";
       box.value = step.input?.example ?? "";
@@ -165,7 +168,7 @@ function openInputs(rec: Task) {
   );
   const form = el("parameters") as HTMLFormElement;
   form.hidden = false;
-  form.querySelector("input")?.focus();
+  form.querySelector<HTMLInputElement | HTMLTextAreaElement>("input,textarea")?.focus();
   form.onsubmit = (e) => {
     e.preventDefault();
     const values = Object.fromEntries(new FormData(form));

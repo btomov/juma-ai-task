@@ -72,7 +72,9 @@ export async function typeText(
 ) {
   for (const char of text) {
     await beforeEach?.();
-    await stroke(send, keyFor(char), char);
+    // Insert a literal line break without firing a site's Enter-to-submit shortcut.
+    if (char === "\n") await send("Input.insertText", { text: char });
+    else await stroke(send, keyFor(char), char);
   }
 }
 export const pressEnter = (send: Send) => stroke(send, ENTER, "\r");

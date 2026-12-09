@@ -8,6 +8,7 @@ export function playbackDelay(value: unknown): number {
 
 export interface Target {
   role: string;
+  tag?: string; // Native tag of a custom click surface.
   // Digests of the accessible name and identifying attributes, for matching.
   name: string;
   id: string;
@@ -16,6 +17,10 @@ export interface Target {
   // Readable name for the panel and viewer; withheld inputs appear as {field}.
   label: string;
 }
+export const customRole = "clickable item";
+export const hasTargetIdentity = (t: Target) =>
+  Boolean(t.name || t.id || t.testId || (t.role === customRole && t.tag && t.scope));
+
 export interface Landmark {
   role: string;
   identity: string;
@@ -25,6 +30,7 @@ export type Region = { id: string; kind: string; items: string[] };
 export type PathPart = { folded: string; digest: string; format: string };
 export type Route = {
   parts: PathPart[];
+  hashParts?: PathPart[];
   query: Record<string, string>;
   location: string;
   document: string;
@@ -34,6 +40,7 @@ export type Route = {
 export interface Observation {
   origin: string;
   pathDigest: string;
+  hashPathDigest?: string;
   landmarks: Landmark[];
   regions?: Region[];
   invalid?: string[];
@@ -63,6 +70,7 @@ export type Navigation = {
   kind: "navigation";
   origin: string;
   segments: Segment[];
+  hashSegments?: Segment[];
   query: { key: string; input: number }[];
   roles: string[];
   text: { input: number; source: "headings" | "titles" }[];
@@ -82,6 +90,7 @@ export type Verification =
   | { kind: "available"; target: Target };
 export interface InputEvidence {
   variants: Record<string, string>;
+  multiline?: boolean;
   words?: number;
   echo?: string;
   example?: string;
@@ -154,7 +163,8 @@ export const inputName = (step: Step | undefined, index: number) =>
   "{" + (step?.target.label || "input " + (index + 1)) + "}";
 
 export function summary(step: Step) {
-  const name = step.target.label || step.target.role;
+  const label = step.target.label || step.target.role;
+  const name = step.target.role === customRole && label === customRole ? "item" : label;
   return (
     {
       fill: "Fill ",
@@ -164,11 +174,25 @@ export function summary(step: Step) {
     }[step.action] + name
   );
 }
+export function saveBlocker(steps: Step[]): string {
+  if (!steps.length) return "Record an action before saving.";
+  const missing = steps.flatMap((step, index) => step.check ? [] : [index + 1]);
+  if (!missing.length) return "";
+  const which = missing.length === 1 ? "step " + missing[0] : "steps " + missing.join(", ");
+  return "Save is disabled because " + which + " could not be verified.";
+}
+
 export function verification(step: Step, steps: Step[] = []) {
   const c = step.check;
-  if (!c) return "No dependable effect observed";
+  if (!c) return "The recorder couldn’t identify a page change it could check on replay.";
   switch (c.kind) {
     case "state":
+      if (c.state.property === "visible item text") return "The item shows the recorded content";
+      if (c.state.property === "disclosure open" || c.state.property === "popover open")
+        return "The " + (c.state.property === "popover open" ? "popover" : "disclosure") +
+          (c.state.value === "true" ? " opens" : " closes");
+      if (c.state.property === "controlled panel visible")
+        return c.state.value === "true" ? "The linked panel becomes visible" : "The linked panel is hidden";
       return c.state.property === "selected option"
         ? "The recorded option is selected"
         : "Control changes to " + c.state.property + " = " + c.state.value;

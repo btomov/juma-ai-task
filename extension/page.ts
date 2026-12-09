@@ -1,17 +1,20 @@
 // Content script: records user actions and answers the runner's questions
 // about the page. Runs in the isolated world of every recorded or replayed tab.
 import { measureFrame } from "./frame";
-import type { Message } from "../shared";
+import { customRole, type Message } from "../shared";
 import {
+  clickedControl,
   clickTargets,
+  enabled,
   fields,
   matches,
   probe,
+  rememberClick,
   safeLabel,
   sensitive,
   valueOf,
 } from "./dom";
-import { digest } from "./evidence";
+import { digest, targetKey } from "./evidence";
 import { snapshot } from "./observe";
 import { createRecorder } from "./recorder";
 import { createReplayOverlay } from "./replay-overlay";
@@ -61,6 +64,7 @@ function install() {
   // A dispatched click must land on the resolved target or the label standing
   // in for it. Anything else is cancelled before the page sees it.
   let guard: Element[] = [];
+  let customGuard = false;
   let delivery: "pending" | "landed" | "missed" = "pending";
   for (const type of ["pointerdown", "mousedown", "mouseup", "click"]) {
     window.addEventListener(
@@ -68,7 +72,10 @@ function install() {
       (e) => {
         if (!guard.length || !e.isTrusted) return;
         const path = e.composedPath();
-        if (delivery === "missed" || !guard.some((el) => path.includes(el))) {
+        const intended = customGuard
+          ? clickedControl(path) === guard[0]
+          : guard.some((el) => path.includes(el));
+        if (delivery === "missed" || !intended) {
           delivery = "missed";
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -98,12 +105,19 @@ function install() {
     measureFrame: (msg) =>
       measureFrame(msg.target, overlay?.host, msg.excludedValues, msg.sharedValues),
     captureMode: (msg) => overlay?.captureMode(!!msg.hidden),
-    snapshot: (msg) => snapshot(msg.inputs ?? recorder.inputs()),
-    probe: (msg) => probe(msg.target, msg.point, overlay?.clearHitPoint),
+    snapshot: (msg) => {
+      // Replay already knows which target must be unavailable before this step.
+      const target = msg.availabilityTarget;
+      const keys = target && matches(target).some(enabled) ? [targetKey(target)] : [];
+      return snapshot(msg.inputs ?? recorder.inputs(), keys);
+    },
+    probe: (msg) => probe(msg.target, msg.point, overlay?.clearHitPoint, msg.afterClick, msg.expectedProperty),
     quiet: () => performance.now() - lastMutation,
     guard: (msg) => {
       const items = matches(msg.target);
       guard = items.length === 1 ? clickTargets(items[0]) : [];
+      customGuard = msg.target.role === customRole;
+      if (guard.length) rememberClick(msg.target, items[0]);
       delivery = "pending";
       return guard.length > 0;
     },

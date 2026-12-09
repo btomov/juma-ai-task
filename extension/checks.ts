@@ -3,6 +3,7 @@ import {
   type Landmark,
   type Navigation,
   type Observation,
+  type PathPart,
   type Segment,
   type State,
   type Step,
@@ -58,7 +59,7 @@ export function inferStep(
       before.route.location !== after.route.location)
   ) {
     const route = after.route;
-    const segments = route.parts.map((part) => {
+    const segmentFor = (part: PathPart): Segment => {
       const links = inputs.filter(
         (i) => part.folded && Object.values(i.signatures).includes(part.folded),
       );
@@ -70,7 +71,7 @@ export function inferStep(
         return { input, separator: seps.length === 1 ? seps[0] : "" };
       }
       return part.format ? { format: part.format } : { literal: part.digest };
-    });
+    };
     const text = inputs.flatMap(({ input, signatures }) =>
       (["headings", "titles"] as const)
         .filter(
@@ -86,7 +87,8 @@ export function inferStep(
     return {
       kind: "navigation",
       origin: after.origin,
-      segments,
+      segments: route.parts.map(segmentFor),
+      hashSegments: (route.hashParts ?? []).map(segmentFor),
       query,
       text,
       roles: [
@@ -123,12 +125,11 @@ export function inferStep(
     return change ? [{ id: r.id, label: r.kind, change }] : [];
   });
   if (regions.length === 1) return { kind: "region", ...regions[0] };
-  if (
-    next &&
-    !before.controls?.includes(targetKey(next)) &&
-    after.controls?.includes(targetKey(next))
-  )
-    return { kind: "available", target: next };
+  if (next && before.controls && after.controls) {
+    const key = targetKey(next);
+    if (!before.controls.includes(key) && after.controls.filter(item => item === key).length === 1)
+      return { kind: "available", target: next };
+  }
 }
 // The recording never showed how this site writes spaces in a path, so an
 // input with spaces cannot be compared against that path segment.
@@ -137,7 +138,7 @@ const unseparated = (segment: Segment, values: Values) =>
   !segment.separator &&
   /\s/.test(values[segment.input]?.trim() ?? "");
 export const skipsSpacedSegment = (check: Navigation, values: Values) =>
-  check.segments.some((segment) => unseparated(segment, values));
+  [...check.segments, ...(check.hashSegments ?? [])].some((segment) => unseparated(segment, values));
 
 // Explains why the page after the action is not the recorded destination;
 // returns "" when it is.
@@ -161,6 +162,8 @@ export function destinationMismatch(
     return "The page navigated to a different site.";
   if (route.parts.length !== check.segments.length)
     return "The page path has a different shape from the recorded route.";
+  if (check.hashSegments && (route.hashParts?.length ?? 0) !== check.hashSegments.length)
+    return "The page fragment has a different route from the recording.";
   const missing = check.roles.find(
     (role) => !after.landmarks.some((x) => x.role === role),
   );
@@ -179,16 +182,24 @@ export function destinationMismatch(
   const linkedElsewhere = (input: number) =>
     check.text.some((x) => x.input === input) ||
     check.query.some((x) => x.input === input);
-  const differs = check.segments.findIndex((segment, i) => {
-    const part = route.parts[i];
+  const differs = (segments: Segment[], parts: PathPart[]) => segments.findIndex((segment, i) => {
+    const part = parts[i];
     if ("literal" in segment) return part.digest !== segment.literal;
     if ("format" in segment) return part.format !== segment.format;
     if (unseparated(segment, values)) return !linkedElsewhere(segment.input);
     return part.folded !== typed(segment.input)[segment.separator || " "];
   });
-  if (differs < 0) return "";
-  const segment = check.segments[differs];
-  return "input" in segment
-    ? `The page path does not contain ${named(segment.input)}.`
-    : `The page path differs from the recorded route at part ${differs}.`;
+  for (const [where, segments, parts] of [
+    ["path", check.segments, route.parts],
+    ["fragment", check.hashSegments ?? [], route.hashParts ?? []],
+  ] as const) {
+    const index = differs(segments, parts);
+    if (index >= 0) {
+      const segment = segments[index];
+      return "input" in segment
+        ? `The page ${where} does not contain ${named(segment.input)}.`
+        : `The page ${where} differs from the recorded route at part ${index}.`;
+    }
+  }
+  return "";
 }

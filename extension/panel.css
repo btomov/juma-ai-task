@@ -65,6 +65,7 @@ h3 {
   margin: 0 0 6px;
 }
 input,
+textarea,
 select {
   width: 100%;
   border: 1px solid #aeb9af;
@@ -106,10 +107,10 @@ button:disabled {
 p {
   margin: 8px 0 16px;
 }
-#error {
+#error, #save-reason, #check .unverified {
   color: #943b23;
 }
-#error:empty {
+#error:empty, #save-reason:empty {
   display: none;
 }
 .row {
@@ -135,6 +136,7 @@ p {
 }
 button:focus-visible,
 input:focus-visible,
+textarea:focus-visible,
 select:focus-visible {
   outline: 3px solid #6487bd;
   outline-offset: 2px;

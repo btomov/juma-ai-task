@@ -10,8 +10,6 @@ import type {
 import {
   all,
   clean,
-  controls,
-  enabled,
   identify,
   name,
   readable,
@@ -20,6 +18,7 @@ import {
   visible,
 } from "./dom";
 import { digest, normalized, targetKey, template, words } from "./evidence";
+import { hashRoute } from "./hash-route";
 
 const landmarks = [
   "main", "nav", "form", "aside", "dialog", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -37,8 +36,8 @@ const pathFormat = (part: string) =>
         ? "hash"
         : "";
 
-function route(): Route {
-  const parts = location.pathname.split("/").map((part) => {
+function pathParts(path: string) {
+  return path.split("/").map((part) => {
     let decoded = part;
     try {
       decoded = decodeURIComponent(part);
@@ -49,12 +48,20 @@ function route(): Route {
       format: pathFormat(decoded),
     };
   });
+}
+
+function route(fragment: ReturnType<typeof hashRoute>): Route {
   const query = Array.from(
     new URLSearchParams(location.search),
     ([key, value]) => [digest(key), digest(normalized(value))],
   );
+  if (fragment !== undefined) {
+    for (const [key, value] of new URLSearchParams(fragment.search))
+      query.push(["hash:" + digest(key), digest(normalized(value))]);
+  }
   return {
-    parts,
+    parts: pathParts(location.pathname),
+    ...(fragment && { hashParts: pathParts(fragment.path) }),
     query: Object.fromEntries(query),
     location: digest(location.href),
     document: documentId,
@@ -109,7 +116,8 @@ function regions(): Region[] {
     });
 }
 
-export function snapshot(inputs: KnownInput[] = []): Observation {
+export function snapshot(inputs: KnownInput[] = [], controls?: string[]): Observation {
+  const fragment = hashRoute(location.hash);
   const errorText: Record<string, string> = {};
   const marks = all(landmarks)
     .filter(visible)
@@ -128,13 +136,12 @@ export function snapshot(inputs: KnownInput[] = []): Observation {
   return {
     origin: location.origin,
     pathDigest: digest(location.pathname),
-    route: route(),
+    hashPathDigest: digest(fragment?.path ?? ""),
+    route: route(fragment),
     regions: regions(),
     invalid,
     errorText,
-    controls: all(controls)
-      .filter(enabled)
-      .map((el) => targetKey(identify(el))),
+    controls,
     landmarks: marks,
   };
 }

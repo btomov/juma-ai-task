@@ -48,7 +48,8 @@ try {
     const opened = browser.waitForEvent("page");
     await row.getByRole("button", { name: "Run", exact: true }).click();
     if (value !== undefined) {
-      await panel.locator("#inputs input").first().fill(value);
+      const inputs = Array.isArray(value) ? value : [value];
+      for (const [i, text] of inputs.entries()) await panel.locator("#inputs").getByRole("textbox").nth(i).fill(text);
       await panel.getByRole("button", { name: "Run task" }).click();
     }
     const tab = await opened;
@@ -60,6 +61,22 @@ try {
     const result = await lastRun();
     console.log(name, mode || "plain", "→", result.outcome, "·", result.reason);
     return { result, tab };
+  }
+
+  async function roundTripRecording(name) {
+    const row = panel.locator(".row", { hasText: name });
+    const [download] = await Promise.all([
+      panel.waitForEvent("download"), row.getByRole("button", { name: "Export" }).click(),
+    ]);
+    const file = await readFile(await download.path());
+    panel.once("dialog", dialog => dialog.accept());
+    await row.getByRole("button", { name: "Delete " + name }).click();
+    await row.waitFor({ state: "detached" });
+    await panel.locator("#import-files").setInputFiles({
+      name: "recording.json", mimeType: "application/json", buffer: file,
+    });
+    await row.waitFor();
+    return file;
   }
 
   // 1. Book search: the title field is replaced mid-typing (as on Wikipedia),
@@ -254,6 +271,156 @@ try {
   }
 
   if (!agent) {
+    for (const prefix of ["#", "#/", "#!/"]) {
+      for (const [route, allowed] of [["workspace/notes", true], ["workspace/invite/demo-code", false]]) {
+        const url = base + "/verify" + prefix + route;
+        await page.goto(url + "?token=private-test-value&view=edit");
+        await panel.reload();
+        await panel.getByRole("button", { name: "Start recording" }).click();
+        if (allowed) {
+          await panel.getByRole("button", { name: "Review recording" }).waitFor();
+          const start = await worker.evaluate(async () => (await chrome.storage.session.get("draft")).draft.start);
+          assert.equal(start, url + "?view=edit");
+          await panel.getByRole("button", { name: "Discard" }).click();
+          await panel.locator("#record").waitFor();
+        } else {
+          await panel.getByText("Choose a starting route without credentials or token-like values.").waitFor();
+          assert.equal(await worker.evaluate(async () => (await chrome.storage.session.get("draft")).draft), undefined);
+        }
+      }
+    }
+    await page.goto(base + "/workspace#workspace/notes?token=fixture-only&view=edit");
+    await panel.reload();
+    await panel.getByRole("button", { name: "Start recording" }).click();
+    await panel.getByRole("button", { name: "Review recording" }).waitFor();
+    await page.getByText("Options", { exact: true }).click();
+    await page.getByRole("button", { name: "Help" }).click();
+    await page.getByText("Filters", { exact: true }).click();
+    await page.getByLabel("Note").fill("First note");
+    await page.getByLabel("Category").fill("Outer Space");
+    await page.getByRole("button", { name: "Open report" }).click();
+    await page.waitForURL(url => url.hash.startsWith("#reports/Outer%20Space?"));
+    await panel.getByRole("button", { name: "Review recording" }).click();
+    await panel.getByLabel("Recording name").fill("Workspace report");
+    await panel.getByRole("button", { name: "Save recording" }).click();
+    await panel.getByText("Workspace report", { exact: true }).waitFor();
+    const task = await worker.evaluate(async () =>
+      (await chrome.storage.local.get("recordings")).recordings.find(r => r.name === "Workspace report"));
+    assert.equal(task.start, base + "/workspace#workspace/notes?view=edit");
+    assert.deepEqual(task.steps.slice(0, 3).map(s => s.check.state.property),
+      ["disclosure open", "popover open", "controlled panel visible"]);
+    assert.deepEqual(task.steps.map(s => s.action), ["click", "click", "click", "fill", "fill", "click"]);
+    assert.equal(task.steps.at(-1).check.hashSegments.at(-1).input, 4);
+    const file = await roundTripRecording("Workspace report");
+    assert.ok(!file.includes("fixture-only"));
+    for (const mode of ["", "wrong", "wrong-query", "redirect"]) {
+      const { result, tab } = await run("Workspace report", mode, "workspaceFixture", ["Second\nnote", "Deep Space"]);
+      if (!mode) {
+        assert.equal(result.outcome, "passed");
+        assert.equal(await tab.getByLabel("Note").innerText(), "Second\nnote");
+        assert.equal(new URL(tab.url()).hash, "#reports/Deep%20Space?note=Second%0Anote");
+      } else {
+        assert.equal(result.outcome, "stopped");
+        const reasons = { wrong: /fragment differs/, "wrong-query": /address does not contain/, redirect: /starting page redirected/i };
+        assert.match(result.reason, reasons[mode]);
+        assert.equal(result.verifiedSteps, mode === "redirect" ? 0 : 5);
+      }
+      await tab.close();
+    }
+
+    await page.goto(base + "/thread");
+    await panel.reload();
+    await panel.getByRole("button", { name: "Start recording" }).click();
+    await panel.getByRole("button", { name: "Review recording" }).waitFor();
+    await page.getByText("Second note", { exact: true }).click();
+    await page.getByText("Full message: Second note").waitFor();
+    await panel.getByRole("button", { name: "Review recording" }).click();
+    await panel.getByText("The item shows the recorded content").waitFor();
+    await panel.getByText("Click row", { exact: true }).waitFor();
+    await panel.getByLabel("Recording name").fill("Expand message");
+    await panel.getByRole("button", { name: "Save recording" }).click();
+    await panel.getByText("Expand message", { exact: true }).waitFor();
+    await roundTripRecording("Expand message");
+    for (const mode of ["reorder", "duplicate", "no-change"]) {
+      const { result, tab } = await run("Expand message", mode, "threadFixture");
+      assert.equal(result.outcome, mode === "reorder" ? "passed" : "stopped");
+      assert.equal(await tab.locator("main").getAttribute("data-starred"), null);
+      assert.ok(!JSON.stringify(result.recording.steps[0].target).includes("Second note"));
+      if (mode === "reorder") await tab.getByText("Full message: Second note").waitFor();
+      if (mode === "duplicate") assert.match(result.reason, /ambiguous target: 2/i);
+      if (mode === "no-change") assert.match(result.reason, /not confirmed/i);
+      await tab.close();
+    }
+
+    await page.evaluate(() => localStorage.threadFixture = "");
+    await page.goto(base + "/thread?icon");
+    await panel.reload();
+    await panel.getByRole("button", { name: "Start recording" }).click();
+    await panel.getByRole("button", { name: "Review recording" }).waitFor();
+    await page.locator("article", { hasText: "Second note" }).locator(".preview").click();
+    await panel.getByRole("button", { name: "Review recording" }).click();
+    await panel.getByLabel("Recording name").fill("Open record by icon");
+    await panel.getByRole("button", { name: "Save recording" }).click();
+    await panel.getByText("Open record by icon", { exact: true }).waitFor();
+    const iconFile = await roundTripRecording("Open record by icon");
+    const iconTarget = JSON.parse(iconFile).recording.steps[0].target;
+    assert.ok(iconTarget.scope && !iconTarget.name && !iconTarget.id && !iconTarget.testId);
+    assert.ok(!JSON.stringify(iconTarget).includes("Second note"));
+    const iconRun = await run("Open record by icon", "reorder", "threadFixture");
+    assert.equal(iconRun.result.outcome, "passed");
+    await iconRun.tab.locator("article").first().getByText("Full message: Second note").waitFor();
+    await iconRun.tab.close();
+
+    await page.evaluate(() => localStorage.threadFixture = "duplicate");
+    for (const disabledCopy of [false, true]) {
+      await page.goto(base + "/thread");
+      await panel.reload();
+      if (disabledCopy) {
+        // Replay can see a disabled lookalike even though it cannot click it.
+        await page.locator(".preview").last().evaluate(row => row.setAttribute("aria-disabled", "true"));
+      }
+      await panel.getByRole("button", { name: "Start recording" }).click();
+      await panel.getByRole("button", { name: "Review recording" }).waitFor();
+      await page.getByText("Second note", { exact: true }).first().click();
+      await panel.getByText(/2 visible clickable items match this click/).waitFor();
+      await panel.getByRole("button", { name: "Discard" }).click();
+      await panel.locator("#record").waitFor();
+    }
+
+    for (const mode of ["", "already"]) {
+      await page.evaluate(m => localStorage.threadFixture = m, mode);
+      await page.goto(base + "/thread?older");
+      await panel.reload();
+      await panel.getByRole("button", { name: "Start recording" }).click();
+      await panel.getByRole("button", { name: "Review recording" }).waitFor();
+      await page.getByRole("button", { name: "Older messages" }).click();
+      await page.getByText("Second note", { exact: true }).click();
+      await page.getByText("Full message: Second note").waitFor();
+      await panel.getByRole("button", { name: "Review recording" }).click();
+      const save = panel.getByRole("button", { name: "Save recording" });
+      if (mode === "already") {
+        await panel.getByText("Save is disabled because step 1 could not be verified.").waitFor();
+        assert.equal(await save.isDisabled(), true);
+        assert.equal(await panel.locator("#check li.unverified strong").textContent(), "Click Older messages");
+        await panel.getByRole("button", { name: "Discard" }).click();
+        await panel.locator("#record").waitFor();
+      } else {
+        await panel.locator("#check li").first().getByText(/becomes available/).waitFor();
+        await panel.getByLabel("Recording name").fill("Read older items");
+        await save.click();
+        await panel.getByText("Read older items", { exact: true }).waitFor();
+        for (const replayMode of ["reorder", "already"]) {
+          const { result, tab } = await run("Read older items", replayMode, "threadFixture");
+          assert.equal(result.outcome, replayMode === "already" ? "stopped" : "passed");
+          if (replayMode === "already") {
+            assert.equal(result.verifiedSteps, 0);
+            assert.match(result.reason, /was available before the action/);
+          }
+          await tab.close();
+        }
+      }
+    }
+
     await page.goto(base + "/books");
     await panel.reload();
     await panel.locator("#share").check();

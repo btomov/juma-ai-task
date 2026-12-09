@@ -55,7 +55,7 @@ export function sensitiveValue(value: string) {
   return credentialValue(value) || /[a-zA-Z0-9_+/=-]{36,}/.test(value);
 }
 export const targetKey = (t: Target) =>
-  JSON.stringify([t.role, t.name, t.id, t.testId, t.scope]);
+  JSON.stringify([t.role, t.name, t.id, t.testId, t.scope, ...(t.tag ? [t.tag] : [])]);
 // Digests of every phrase of up to 12 words, with and without surrounding
 // punctuation, so “Results for "Milky Way"” contains the phrase milky way.
 export function words(text: string): string[] {

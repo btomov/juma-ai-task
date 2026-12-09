@@ -1,5 +1,7 @@
 import {
+  hasTargetIdentity,
   playbackDelay,
+  saveBlocker,
   type Draft,
   type KnownInput,
   type Message,
@@ -175,7 +177,7 @@ function enqueue(fn: () => Promise<void>) {
 
 function addStep(d: Draft, msg: Message) {
   const step: Step = msg.step;
-  if (!step.target.name && !step.target.id && !step.target.testId) {
+  if (!hasTargetIdentity(step.target)) {
     d.issue = "This control has no name or stable attribute to find it again.";
     return;
   }
@@ -270,7 +272,7 @@ async function fromPanel(msg: Message) {
           throw Error("Perform an action first.");
         }
         const after = await ask(d.tabId, "snapshot");
-        const probe = await ask(d.tabId, "probe", { target: last.target });
+        const probe = await ask(d.tabId, "probe", { target: last.target, afterClick: last.action === "click" });
         last.check = inferStep(d.steps, after, probe.state);
         d.reviewed = true;
         await stopCamera();
@@ -280,9 +282,9 @@ async function fromPanel(msg: Message) {
     }
     case "save": return enqueue(async () => {
       const current = await draft();
-      const unchecked = current?.steps.some((s) => !s.check);
-      if (!current?.reviewed || current.issue || unchecked)
-        throw Error("Review the verification check first.");
+      if (!current?.reviewed) throw Error("Review the recording first.");
+      const blocker = current.issue || saveBlocker(current.steps);
+      if (blocker) throw Error(blocker);
       const name = String(msg.name).trim().slice(0, 60);
       if (!name) throw Error("Name the recording.");
       if (sensitiveValue(name)) throw Error("Use a name without secrets.");

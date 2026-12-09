@@ -1,7 +1,7 @@
 // Treat exported JSON as external input. Parse only the fields used by replay
 // and history. Image references are local to a Chrome profile and never portable.
 import { z } from "zod";
-import type { Result, Task } from "../shared";
+import { hasTargetIdentity, type Result, type Task } from "../shared";
 import {
   readRecordings,
   saveRun,
@@ -26,16 +26,22 @@ const origin = z.string().refine((s) => {
 const target = z
   .object({
     role: text.refine((s) => s.length > 0),
+    tag: z.optional(z.string().regex(/^[a-z][a-z0-9-]*$/)),
     name: hash,
     id: hash,
     testId: hash,
     scope: hash,
     label: text,
   })
-  .refine((t) => Boolean(t.name || t.id || t.testId));
+  .refine(hasTargetIdentity);
 const landmark = z.object({ role: text, identity: hash, label: text });
 const state = z.object({ property: text, value: text });
 const source = z.enum(["headings", "titles"]);
+const segments = z.array(z.union([
+  z.object({ literal: hash }),
+  z.object({ format: z.enum(["integer", "uuid", "hash"]) }),
+  z.object({ input: index, separator: z.enum(["", " ", "_", "-", "+"]) }),
+]));
 const check = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("value") }),
   z.object({ kind: z.literal("state"), state }),
@@ -52,15 +58,10 @@ const check = z.discriminatedUnion("kind", [
     kind: z.literal("navigation"),
     origin,
     roles: z.array(text),
-    query: z.array(z.object({ key: hash, input: index })),
+    query: z.array(z.object({ key: z.string().regex(/^(?:hash:)?(?:[0-9a-f]{64})?$/), input: index })),
     text: z.array(z.object({ input: index, source })),
-    segments: z.array(
-      z.union([
-        z.object({ literal: hash }),
-        z.object({ format: z.enum(["integer", "uuid", "hash"]) }),
-        z.object({ input: index, separator: z.enum(["", " ", "_", "-", "+"]) }),
-      ]),
-    ),
+    segments,
+    hashSegments: z.optional(segments),
   }),
 ]);
 const screenshot = z.union([
@@ -87,9 +88,9 @@ const step = z.object({
   check,
   initial: z.nullable(state),
   expectedErrors: z.optional(z.array(text)),
-  before: z.object({ origin, pathDigest: hash, landmarks: z.array(landmark) }),
+  before: z.object({ origin, pathDigest: hash, hashPathDigest: z.optional(hash), landmarks: z.array(landmark) }),
   input: z.optional(
-    z.object({ variants: z.object({}), example: z.optional(inputValue) }),
+    z.object({ variants: z.object({}), example: z.optional(inputValue), multiline: z.optional(z.boolean()) }),
   ),
   option: z.optional(hash),
   screenshot: z.optional(screenshot),
@@ -119,6 +120,7 @@ const recording = z
                 ...c.text,
                 ...c.query,
                 ...c.segments.filter((segment) => "input" in segment),
+                ...(c.hashSegments ?? []).filter((segment) => "input" in segment),
               ]
             : [];
       return links.every(

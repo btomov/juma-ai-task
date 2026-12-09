@@ -10,6 +10,7 @@ import {
   type State,
   type Step,
   type StepOutcome,
+  type Target,
   type Task,
   type Values,
 } from "../shared";
@@ -92,8 +93,8 @@ function known(run: Run, index: number): KnownInput[] {
       : [],
   );
 }
-const look = (run: Run, index: number): Promise<Observation> =>
-  ask(run.tab, "snapshot", { inputs: known(run, index) });
+const look = (run: Run, index: number, availabilityTarget?: Target): Promise<Observation> =>
+  ask(run.tab, "snapshot", { inputs: known(run, index), availabilityTarget });
 
 async function openStart(run: Run) {
   await run.command("Network.enable");
@@ -113,7 +114,8 @@ async function openStart(run: Run) {
   const recorded = run.task.steps[0].before;
   if (start.origin !== recorded.origin)
     throw Error("The starting page redirected to another site.");
-  if (start.pathDigest !== recorded.pathDigest)
+  if (start.pathDigest !== recorded.pathDigest ||
+      (recorded.hashPathDigest !== undefined && start.hashPathDigest !== recorded.hashPathDigest))
     throw Error(
       "The starting page redirected elsewhere, possibly to a sign-in page.",
     );
@@ -150,7 +152,10 @@ function checkPreconditions(run: Run, step: Step, before: Observation) {
 async function resolve(run: Run, step: Step): Promise<Aimed> {
   const name = targetName(step.target);
   const probe = (): Promise<Probe> =>
-    ask(run.tab, "probe", { target: step.target, point: true });
+    ask(run.tab, "probe", {
+      target: step.target, point: true,
+      expectedProperty: step.check?.kind === "state" ? step.check.state.property : undefined,
+    });
   const deadline = Date.now() + RESOLVE_MS;
   let last: Probe = { count: 0, state: null };
   while (Date.now() < deadline) {
@@ -264,7 +269,9 @@ async function verify(
           .matches;
       }
       case "state": {
-        const probe = await ask(run.tab, "probe", { target: step.target });
+        const probe = await ask(run.tab, "probe", {
+          target: step.target, afterClick: step.action === "click", expectedProperty: check.state.property,
+        });
         return sameState(probe.state, check.state);
       }
       case "available": {
@@ -493,7 +500,7 @@ export async function replay(
       await chrome.storage.session.set({ running: name });
       await ask(tab, "progress", { name });
       await settle(run);
-      const before = await look(run, index);
+      const before = await look(run, index, step.check?.kind === "available" ? step.check.target : undefined);
       if (before.origin !== step.before.origin)
         throw Error("The task left the recorded site.");
       checkPreconditions(run, step, before);

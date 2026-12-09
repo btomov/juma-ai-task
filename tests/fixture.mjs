@@ -53,6 +53,67 @@ card.querySelector("button").onclick=()=>{const a=document.querySelector("[role=
 document.querySelector(".cards").append(card);}
 </script>`;
 
+// A delegated disclosure with no button role. Expanding it replaces the header.
+const thread = `<!doctype html><meta charset="utf-8"><title>Thread</title>
+<style>.preview{cursor:pointer;position:relative;padding:16px}.star{position:absolute;left:45%;width:10%}</style>
+<main><h1>Thread</h1></main><script>
+const main = document.querySelector("main"), mode = localStorage.threadFixture;
+const previews = ["First note", "Second note"];
+if (mode === "reorder") previews.reverse();
+if (mode === "duplicate") previews.push("Second note");
+for (const preview of previews) {
+  const item = document.createElement("article");
+  item.innerHTML = '<header class="preview" aria-label="Open item"><b>Same sender</b> <span></span><button class="star">Star</button></header>';
+  item.querySelector("span").textContent = preview;
+  if (location.search === "?icon") {
+    item.dataset.recordId = preview;
+    const caption = document.createElement("span");
+    caption.textContent = preview;
+    const icon = item.querySelector(".preview");
+    icon.replaceChildren();
+    icon.removeAttribute("aria-label");
+    item.append(caption);
+  }
+  main.append(item);
+}
+if (location.search === "?older") {
+  const more = document.createElement("button");
+  more.textContent = "Older messages";
+  main.prepend(more);
+  const items = main.querySelectorAll("article");
+  for (const item of items) item.hidden = mode !== "already";
+  more.onclick = () => { for (const item of items) item.hidden = false; };
+}
+main.onclick = e => {
+  if (e.target.closest(".star")) { main.dataset.starred = "true"; return; }
+  const row = e.target.closest(".preview");
+  if (row && mode !== "no-change") row.replaceWith("Full message: " + (row.parentElement.dataset.recordId || row.querySelector("span").textContent));
+};
+</script>`;
+
+const workspace = `<!doctype html><meta charset="utf-8"><title>Notes</title>
+<style>[contenteditable]{min-height:1.5em;border:1px solid} [popover]{inset:0 0 auto auto}</style>
+<main><h1>Notes</h1>
+<details><summary>Options</summary><p>Display options</p></details>
+<button popovertarget="tip">Help</button><div id="tip" popover="manual">Help is open</div>
+<div tabindex="0" aria-controls="filters">Filters</div><div id="filters" hidden>Filter settings</div>
+<div contenteditable aria-label="Note"></div>
+<div contenteditable="plaintext-only" aria-label="Category"></div>
+<button id="open-report">Open report</button>
+</main><script>
+const mode = localStorage.workspaceFixture;
+if (mode === "redirect") location.replace("#workspace/login");
+document.querySelector("main").addEventListener("click", e => {
+  if (e.target.closest("[aria-controls=filters]")) document.querySelector("#filters").hidden = false;
+  if (e.target.closest("#open-report")) {
+    const category = document.querySelector("[aria-label=Category]").innerText;
+    const note = document.querySelector("[aria-label=Note]").innerText;
+    location.hash = (mode === "wrong" ? "archive/" : "reports/") + encodeURIComponent(category) +
+      "?" + new URLSearchParams({ note: mode === "wrong-query" ? "unrelated" : note });
+  }
+});
+</script>`;
+
 const reveal = `<!doctype html><meta charset="utf-8"><title>Interaction fixture</title><main><h1>Interaction fixture</h1>
 <p>Reveal the result with a browser click.</p><div id="control"></div><p role="status" hidden>Revealed</p>
 <label><input id="disable" type="checkbox">Disable response in fresh tabs</label><input id="prefilled" style="background:red" value="ordinary prefilled value"></main>
@@ -70,7 +131,7 @@ export function fixture() {
   return createServer((req, res) => {
     res.setHeader("content-type", "text/html; charset=utf-8");
     const { pathname } = new URL(req.url, "http://127.0.0.1");
-    res.end({ "/books": books, "/results": results, "/shop": shop }[pathname] ?? reveal);
+    res.end({ "/books": books, "/results": results, "/shop": shop, "/thread": thread, "/workspace": workspace }[pathname] ?? reveal);
   });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
