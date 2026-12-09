@@ -153,8 +153,14 @@ try {
   const punctuation = "Ender's Game: Dr. Who (2nd ed.) & 100%";
   await page.goto(base + "/books");
   {
-    const { result, tab } = await run("Find a book", "swap,redraw", "bookFixture", punctuation);
+    const { result, tab } = await run("Find a book", "loading,swap,redraw", "bookFixture", punctuation);
     assert.equal(result.outcome, "passed");
+    const loading = await tab.evaluate(() => ({
+      hydrated: sessionStorage.hydrated,
+      earlyInput: sessionStorage.typedBeforeReady,
+      clicks: sessionStorage.redrawnSearchClicks,
+    }));
+    assert.deepEqual(loading, { hydrated: "true", earlyInput: undefined, clicks: "1" });
     assert.equal(result.verifiedSteps, 5);
     const query = new URL(tab.url()).searchParams;
     assert.equal(query.get("q"), punctuation);
@@ -261,6 +267,7 @@ try {
     assert.deepEqual(result.steps.map((s) => s.outcome), steps);
     if (outcome === "passed") {
       const positions = await tab.evaluate(() => window.scrollPositions);
+      assert.equal(await tab.getByRole("alert").innerText(), "Added The Hobbit to cart");
       assert.ok(positions.at(-1) > 0, "the offscreen button required scrolling");
       const intermediate = positions.some(y => y > 0 && y < positions.at(-1));
       assert.equal(intermediate, motion === "no-preference", "scroll respected the motion preference");
@@ -349,6 +356,28 @@ try {
       if (mode === "reorder") await tab.getByText("Full message: Second note").waitFor();
       if (mode === "duplicate") assert.match(result.reason, /ambiguous target: 2/i);
       if (mode === "no-change") assert.match(result.reason, /not confirmed/i);
+      await tab.close();
+    }
+
+    await page.evaluate(() => localStorage.threadFixture = "");
+    await page.goto(base + "/thread?stars");
+    await panel.reload();
+    await panel.getByRole("button", { name: "Start recording" }).click();
+    await panel.getByRole("button", { name: "Review recording" }).waitFor();
+    await page.locator("article", { hasText: "Second note" }).getByRole("button", { name: "Star" }).click();
+    await panel.getByRole("button", { name: "Review recording" }).click();
+    await panel.getByLabel("Recording name").fill("Star second note");
+    await panel.getByRole("button", { name: "Save recording" }).click();
+    await panel.getByText("Star second note", { exact: true }).waitFor();
+    for (const mode of ["reorder", "missing"]) {
+      const { result, tab } = await run("Star second note", mode, "threadFixture");
+      assert.equal(result.outcome, mode === "reorder" ? "passed" : "stopped");
+      const starred = tab.locator("article").filter({ has: tab.getByRole("button", { pressed: true }) });
+      if (mode === "reorder") assert.match(await starred.innerText(), /Second note/);
+      else {
+        assert.match(result.reason, /could not find “Star”/i);
+        assert.equal(await starred.count(), 0, "the remaining same-named button must not receive the click");
+      }
       await tab.close();
     }
 

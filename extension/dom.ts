@@ -445,9 +445,11 @@ export function matches(target: Target): Element[] {
         digest(containerScope(el)) === target.scope ||
         digest(itemScope(el)) === target.scope,
     );
-  if (found.length > 1 && target.id) {
+  if (target.id) {
     const byId = found.filter((el) => digest(stableId(el)) === target.id);
-    if (byId.length === 1) found = byId;
+    if (byId.length) return byId;
+    // A redraw can drop an ID. A different stable ID identifies another control.
+    if (found.length === 1 && stableId(found[0])) return [];
   }
   return found;
 }

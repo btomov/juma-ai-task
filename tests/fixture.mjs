@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 
 // Book search. localStorage.bookFixture holds comma-separated modes:
+//   loading    a temporary copy of the title field remains until hydration completes
 //   swap       the title field is replaced by a new element on the first keystroke (as Wikipedia does)
 //   redraw     the Search button is replaced and moved when hovered
 //   ambiguous  a second, identical Search button appears
@@ -23,10 +24,33 @@ document.querySelector("form").addEventListener("input", e => {
   heading.append(prefix,first,rest);
   document.querySelector("#suggestions").replaceChildren(heading);
 });
+if (modes.includes("loading")) {
+  const placeholder = q.cloneNode();
+  q.removeAttribute("id");
+  q.setAttribute("aria-label", "Book title");
+  placeholder.removeAttribute("id");
+  placeholder.setAttribute("aria-label", "Book title");
+  q.before(placeholder);
+  document.addEventListener("input", () => {
+    if (placeholder.isConnected) sessionStorage.typedBeforeReady = "true";
+  });
+  window.addEventListener("load", () => setTimeout(() => {
+    placeholder.remove();
+    q.id = "q";
+    sessionStorage.hydrated = "true";
+  }, 1400));
+}
 if(modes.includes("no-field"))q.remove();
 if(modes.includes("swap"))q.addEventListener("input",()=>{const fresh=q.cloneNode();fresh.removeAttribute("id");fresh.setAttribute("aria-label","Book title");fresh.value=q.value;q.replaceWith(fresh);fresh.focus();fresh.setSelectionRange(fresh.value.length,fresh.value.length);},{once:true});
 if(modes.includes("ambiguous"))btn.after(btn.cloneNode(true));
-if(modes.includes("redraw"))btn.onmouseenter=()=>{const fresh=btn.cloneNode(true);fresh.style.marginLeft="24px";btn.replaceWith(fresh);};
+if (modes.includes("redraw")) btn.onmouseenter = () => {
+  const fresh = btn.cloneNode(true);
+  fresh.style.marginLeft = (btn.offsetWidth + 80) + "px";
+  fresh.addEventListener("click", e => {
+    if (e.isTrusted) sessionStorage.redrawnSearchClicks = Number(sessionStorage.redrawnSearchClicks || 0) + 1;
+  });
+  btn.replaceWith(fresh);
+};
 if(modes.includes("unverified"))document.querySelector("form").onsubmit=e=>e.preventDefault();
 </script>`;
 
@@ -58,13 +82,19 @@ const thread = `<!doctype html><meta charset="utf-8"><title>Thread</title>
 <style>.preview{cursor:pointer;position:relative;padding:16px}.star{position:absolute;left:45%;width:10%}</style>
 <main><h1>Thread</h1></main><script>
 const main = document.querySelector("main"), mode = localStorage.threadFixture;
-const previews = ["First note", "Second note"];
+const previews = mode === "missing" ? ["First note"] : ["First note", "Second note"];
 if (mode === "reorder") previews.reverse();
 if (mode === "duplicate") previews.push("Second note");
 for (const preview of previews) {
   const item = document.createElement("article");
   item.innerHTML = '<header class="preview" aria-label="Open item"><b>Same sender</b> <span></span><button class="star">Star</button></header>';
   item.querySelector("span").textContent = preview;
+  if (location.search === "?stars") {
+    const star = item.querySelector(".star");
+    star.id = "star-" + preview.replace(" ", "-");
+    star.setAttribute("aria-pressed", "false");
+    star.onclick = () => star.setAttribute("aria-pressed", "true");
+  }
   if (location.search === "?icon") {
     item.dataset.recordId = preview;
     const caption = document.createElement("span");

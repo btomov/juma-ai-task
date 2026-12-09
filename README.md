@@ -2,14 +2,13 @@
 
 Record a task in Chrome, then replay it in a fresh tab with different text inputs. Each action has an observed check. The panel and the in-page Stop button report progress during replay.
 
-## Try a multi-step task
+## Record and replay your first task
 
-1. Run `npm ci && npm run build`. Load `dist/extension` from `chrome://extensions` in Developer mode, or click **Reload** if the extension is already installed.
-2. Run `npm run fixture` and open **http://127.0.0.1:4173/books**. The fixture is a local practice website. The extension also works from ordinary HTTP(S) tabs.
-3. In the extension panel, choose the book search tab and **Start recording**. Type **Solar System** in **Book title**, choose **Paperback**, check **In stock**, then click **Search**. Wait for the results heading.
-4. Choose **Review recording**. Inspect the checks for all four steps, name the task, and save it. A step without observable evidence prevents saving a runnable task.
-5. Choose **Run** next to the saved task. Enter **Milky Way**, then choose **Run task**. Look for the changed title on the results page and the recorded format and checkbox state. The panel reports how many steps ran or where verification stopped.
-6. For a real-site exercise, start on a public search homepage such as Wikipedia, enter a public multi-word term, submit with Enter, and review the observed result. The extension contains no site-specific verification rules.
+1. With Node.js 22+ installed, run `npm ci && npm run build` from the repository root. In Chrome 130+, open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select `dist/extension`.
+2. Open the site you want to test. For a walkthrough that follows the [sample run](viewer/samples/wikipedia-passed.run.json), start on the [English Wikipedia main page](https://en.wikipedia.org/wiki/Main_Page).
+3. Open the extension panel, select that tab, and choose **Start recording**. On Wikipedia, type **Solar System** in the search field and press **Enter**. Once the article opens, click **View history**.
+4. Choose **Review recording**, inspect the check for each step, and save it as **Wikipedia search**.
+5. In the Library, choose **Run**, enter **Milky Way** as the new search term, and choose **Run task**. Watch the extension open a fresh tab, search for the new article, and open its history. The panel shows which steps passed or where the run stopped.
 
 Sharing typed examples is off by default. Turn it on before recording to prefill the run form. On review, unchecking a shared example also drops images from its fill step onward, since those frames may contain the value. The saved run retains values only for parameters whose retention was enabled.
 
@@ -58,15 +57,17 @@ If you already registered this path, restart the Claude session to pick up the r
 }
 ```
 
-Save the bookstore workflow above as **Find a book**. In either client, ask **“Use my Find a book recording to search for Milky Way.”** The recording appears as one tool with a required string parameter, `book_title`. Chrome opens a fresh tab, types the supplied title, and verifies the steps. You can watch and stop the run from the panel or the page.
+In Claude, ask **“Run my Wikipedia search recording with Milky Way as the search term.”** If you recorded a workflow on another site, use the name you gave it and supply its inputs. You can watch the run in Chrome and stop it from the panel or the page.
 
 The Library’s **Pause between steps** sets the default for manual and MCP runs (initially one second). Ask Claude to “wait 2 seconds between steps” to override it for one run. Each recording tool accepts an optional numeric `stepDelaySeconds` of 0, 0.5, 1, 2, or 3. Reload the extension and reconnect the server in Claude’s `/mcp` menu after updating to pick up the new tool schema.
 
-Every fill step has its own required parameter. Labels determine the names; repeated labels receive suffixes such as `book_title_2`. You can write the tool description at Save. The catalog contains no example values. Saving or deleting a recording sends a tool-list change notification. A fresh MCP session immediately exposes `list_recordings`. If a recording is missing at startup, this tool waits up to 35 seconds for the browser to connect and returns the live recording names and descriptions. Opening the extension panel triggers an immediate connection attempt.
+Every fill step has its own required parameter. Labels determine the names; repeated labels receive suffixes such as `search_wikipedia_2`. You can write the tool description at Save. The catalog contains no example values. Saving or deleting a recording sends a tool-list change notification. A fresh MCP session immediately exposes `list_recordings`. If a recording is missing at startup, this tool waits up to 35 seconds for the browser to connect and returns the live recording names and descriptions. Opening the extension panel triggers an immediate connection attempt.
 
 A tool result includes the run ID, outcome, verified and total step counts, verification reason, and the final origin when available on success. A stopped replay returns `isError: true`; malformed or sensitive arguments are rejected before a tab opens. Clients that request progress receive verified-step counts. Two stdio clients can connect at once. Runs execute in arrival order, and cancelling a queued request or disconnecting its client removes it from the queue. The five-minute server deadline includes time spent waiting.
 
-## Reproduce the acceptance test
+## Run the automated tests
+
+The suites start their own local test site so they can reproduce redraws, duplicate controls, and failed clicks.
 
 ```sh
 npx playwright install chromium
@@ -76,7 +77,7 @@ npm run test:agent
 node tests/acceptance.mjs --claude --headed
 ```
 
-The one-click suite verifies trusted input, a deliberately stopped run, export and import round trips, screenshot masking and run-history cleanup. The task suite exercises changed input, redraws, duplicate targets, and reordered cards. The agent suite uses one SDK client to check discovery with Chrome closed, notifications on connection, Save and Delete, invalid arguments, queued cancellation, and parallel calls with different outcomes. The test suites build their own extension and server in `dist/test` on loopback port 39273 so you can leave your regular browser and MCP sessions open. For a visible test run, use `node tests/tasks.mjs --mcp --headed`. The final command runs the original one-click exercise through a signed-in Claude Code and makes two model requests.
+The one-click suite verifies trusted input, a deliberately stopped run, export and import round trips, screenshot masking and run-history cleanup. The task suite replays through a loading redraw, replacement of a field mid-typing, and a Search button that moves on hover. It also checks that reordering duplicate “Add to cart” buttons still selects the recorded book, and that a missing or persistently ambiguous target stops the run. The agent suite uses one SDK client to check discovery with Chrome closed, notifications on connection, Save and Delete, invalid arguments, queued cancellation, and parallel calls with different outcomes. The test suites build their own extension and server in `dist/test` on loopback port 39273 so you can leave your regular browser and MCP sessions open. For a visible test run, use `node tests/tasks.mjs --mcp --headed`. The final command runs the original one-click exercise through a signed-in Claude Code and makes two model requests.
 
 ## How replay works
 

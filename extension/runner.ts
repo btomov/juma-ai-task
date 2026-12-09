@@ -161,8 +161,7 @@ async function resolve(run: Run, step: Step): Promise<Aimed> {
   while (Date.now() < deadline) {
     run.ensureRunning();
     last = await probe();
-    if (last.count > 1)
-      throw Error(`Ambiguous target: ${last.count} controls match ${name}.`);
+    // Hydration can briefly render both the old control and its replacement.
     if (!last.point) {
       await delay(100);
       continue;
@@ -180,6 +179,8 @@ async function resolve(run: Run, step: Step): Promise<Aimed> {
       return again as Aimed;
     last = again;
   }
+  if (last.count > 1)
+    throw Error(`Ambiguous target: ${last.count} controls match ${name}.`);
   if (!last.count) throw Error(`Could not find ${name} on the page.`);
   switch (last.problem) {
     case "disabled":

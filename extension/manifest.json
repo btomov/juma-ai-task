@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Show Me Once",
-  "version": "0.4.18",
+  "version": "0.4.19",
   "minimum_chrome_version": "130",
   "description": "Record a browser action and verify it on replay.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt2W4MyripmLrVu+v+C8NO44rbdNjDebxmJZARg17Y9gwp365MgWAqH5KMtLnuigyzc7GQpmSLcSRbT4BL8pHMltFjJ6enCFVDjXEEOLXwgZhPDtSpWWW6OL9ovomxNDVv10mvOFHgDCz+aGXV80GAwXx/sLK8/j2DxIHFcvXW3nD2d6tG7/ZbmKsrO0pW3tF9/wGP2qUw/B2SLMaX4zpwsYF1Pmo7JWljpInKTWfja0Au8ZCVzM077g+Ig0YFkDzFP3apBhFUTjKU1ziXyfnmzvkPGYPWP31MlWq3YnA6KnvmjyQ2Qwm0Nva3+Z3hQ1I5bbToOv/Ex4K3q/Cwjsw6QIDAQAB",
