@@ -22,6 +22,8 @@ The Claude MCP was another thing to tackle - Even while preparing the final vide
 
 In general terms about the extension, I decided to build it in milestones, each milestone corresponding to a specific version, to make it easier to track updates. The viewer app is hosted on Github Pages, which made sense since the whole repo lives there anyway.
 
+For the real click vs script click, websites nowadays can check for event.isTrusted. Calling .click() or dispatching a JS event creates an untrusted click. The way I solved this was by using Chrome's debugger API to move the pointer and send actual mouse press and release commands, leading to Chrome generating trusted input events.
+
 ## AI tools
 
 The overall planning and implementation was split between 2 models (and myself) - Astra 6.2 on High for the initial planning and most of the implementation (took 2 additional limit resets), and Claude Opus 5.5 (unfortunately I don't have the Fable plan for my personal use) on very high/max for additional planning where Astra missed stuff, code review and small corrections.
